@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en" data-root="../../" data-v="ed16b83bb7">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Jorge Hermo · Apache OpenDAL contributor No. 0350</title>
+<meta name="description" content="Storage Cartographer. Landed 34 commits, reviewed 5 pull requests, opened 1 issue and took part in 1 discussion; credited in 4 releases since v0.50.2.">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#06080b">
+<link rel="canonical" href="https://acking-you.github.io/opendal-contributor-cards/c/jorgehermo9/">
+<meta property="og:type" content="profile">
+<meta property="og:site_name" content="OpenDAL contributors">
+<meta property="og:title" content="Jorge Hermo · Apache OpenDAL contributor No. 0350">
+<meta property="og:description" content="Storage Cartographer. Landed 34 commits, reviewed 5 pull requests, opened 1 issue and took part in 1 discussion; credited in 4 releases since v0.50.2.">
+<meta property="og:url" content="https://acking-you.github.io/opendal-contributor-cards/c/jorgehermo9/">
+<meta property="og:image" content="https://acking-you.github.io/opendal-contributor-cards/c/jorgehermo9/card.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Jorge Hermo · Apache OpenDAL contributor No. 0350">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Jorge Hermo · Apache OpenDAL contributor No. 0350">
+<meta name="twitter:description" content="Storage Cartographer. Landed 34 commits, reviewed 5 pull requests, opened 1 issue and took part in 1 discussion; credited in 4 releases since v0.50.2.">
+<meta name="twitter:image" content="https://acking-you.github.io/opendal-contributor-cards/c/jorgehermo9/card.jpg">
+<link rel="icon" href="../../assets/icon.svg" type="image/svg+xml">
+<link rel="manifest" href="../../manifest.webmanifest">
+<link rel="stylesheet" href="../../assets/app.css?v=ed16b83bb7">
+<link rel="preload" href="../../data/world.bin?v=ed16b83bb7" as="fetch" crossorigin>
+<link rel="preload" href="../../avatars/atlas.jpg?v=ed16b83bb7" as="image">
+<link rel="modulepreload" href="../../assets/cards_web.js?v=ed16b83bb7">
+</head>
+<body data-focus="jorgehermo9">
+<div class="world" aria-hidden="true"><canvas id="gl"></canvas><div id="labels" class="labels"></div></div>
+<div id="loader" class="loader" role="status"><span class="mark" aria-hidden="true"></span><p>Starting the world…</p><div class="track"><i></i></div></div>
+<header id="top" class="top">
+  <a class="brand" href="../../" data-act="home"><span class="hallmark" aria-hidden="true"></span><span class="name">Apache OpenDAL</span><span class="tag">Contributors · unofficial</span></a>
+  <div class="search" role="search">
+    <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.6" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="m10.5 10.5 3 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+    <input id="q" type="search" placeholder="Find anyone: xuanwo, s3, python, Reviewer…" aria-label="Find a contributor" aria-controls="results" aria-expanded="false" autocomplete="off" spellcheck="false" enterkeyhint="go">
+    <kbd aria-hidden="true">/</kbd>
+    <ol id="results" class="results" role="listbox" hidden></ol>
+  </div>
+  <a class="icon" href="https://github.com/apache/opendal" aria-label="Apache OpenDAL on GitHub"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 .3a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2c-3.3.7-4-1.6-4-1.6-.6-1.4-1.4-1.8-1.4-1.8-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1.1 1.8 2.8 1.3 3.5 1 0-.8.4-1.3.7-1.6-2.7-.3-5.5-1.3-5.5-5.9 0-1.3.5-2.4 1.2-3.2 0-.3-.5-1.5.2-3.2 0 0 1-.3 3.3 1.2a11.5 11.5 0 0 1 6 0C17.3 4.7 18.3 5 18.3 5c.7 1.7.2 2.9.1 3.2.8.8 1.2 1.9 1.2 3.2 0 4.6-2.8 5.6-5.5 5.9.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6A12 12 0 0 0 12 .3"/></svg></a>
+</header>
+<div id="lit" class="lit" role="status" aria-live="polite" hidden></div>
+<nav id="dock" class="dock" aria-label="Arrange everyone">
+  <button type="button" data-layout="galaxy" aria-pressed="true"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 10c0-2.2 1.8-4 4-4 2.5 0 4.2 2.3 3.5 4.9M10 10c0 2.2-1.8 4-4 4-2.5 0-4.2-2.3-3.5-4.9M10 10c2.2 0 4 1.8 4 4 0 2.5-2.3 4.2-4.9 3.5M10 10c-2.2 0-4-1.8-4-4 0-2.5 2.3-4.2 4.9-3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><circle cx="10" cy="10" r="1.6" fill="currentColor"/></svg><span>Galaxy</span></button>
+  <button type="button" data-layout="helix" aria-pressed="false"><svg viewBox="0 0 20 20" aria-hidden="true"><ellipse cx="10" cy="5" rx="6.5" ry="2.2" fill="none" stroke="currentColor" stroke-width="1.4"/><ellipse cx="10" cy="10" rx="6.5" ry="2.2" fill="none" stroke="currentColor" stroke-width="1.4" opacity=".7"/><ellipse cx="10" cy="15" rx="6.5" ry="2.2" fill="none" stroke="currentColor" stroke-width="1.4" opacity=".45"/></svg><span>Helix</span></button>
+  <button type="button" data-layout="globe" aria-pressed="false"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7" fill="none" stroke="currentColor" stroke-width="1.4"/><ellipse cx="10" cy="10" rx="3" ry="7" fill="none" stroke="currentColor" stroke-width="1.2" opacity=".7"/><path d="M3 10h14" stroke="currentColor" stroke-width="1.2" opacity=".7"/></svg><span>Globe</span></button>
+  <button type="button" data-layout="clusters" aria-pressed="false"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="6" cy="7" r="3" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="14.5" cy="6.5" r="2" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="12" cy="14" r="3.5" fill="none" stroke="currentColor" stroke-width="1.4"/></svg><span>Titles</span></button>
+  <button type="button" data-layout="wall" aria-pressed="false"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5.5q7-2 14 0v9q-7-2-14 0z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M7.7 4.5v10M12.3 4.5v10M3 10q7-2 14 0" stroke="currentColor" stroke-width="1.1" opacity=".7"/></svg><span>Wall</span></button>
+  <i aria-hidden="true"></i>
+  <button type="button" data-act="list" aria-pressed="false"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 5.5h10M7 10h10M7 14.5h10" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><circle cx="3.6" cy="5.5" r="1.1" fill="currentColor"/><circle cx="3.6" cy="10" r="1.1" fill="currentColor"/><circle cx="3.6" cy="14.5" r="1.1" fill="currentColor"/></svg><span>List</span></button>
+</nav>
+<p id="hint" class="hint" aria-live="polite"></p>
+<aside id="panel" class="panel" hidden aria-label="The card in focus"></aside>
+<div id="tip" class="tip" hidden></div>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<p id="notice" class="notice" hidden></p>
+<div id="sheet" class="sheet" hidden>
+  <div class="sheet-bg" data-act="sheet-close"></div>
+  <section class="sheet-box" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+    <button class="close" data-act="sheet-close" aria-label="Close"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 3.5 9 9m0-9-9 9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
+    <p class="eyebrow" id="sheet-title">Share this card</p>
+    <div id="holo" class="holo" role="button" tabindex="0" aria-label="The card: move over it to catch the light, press it to turn it over">
+      <div class="holo-card">
+        <div class="face front"><i class="foil"></i><i class="glare"></i></div>
+        <div class="face back"><i class="foil"></i><i class="glare"></i></div>
+      </div>
+    </div>
+    <p class="sheet-hint">Move over the card to catch the light · press it to turn it over</p>
+    <div class="sheet-acts">
+      <button class="act primary" type="button" data-act="copy-link">Copy link</button>
+      <a class="act" id="sheet-x" href="https://github.com/apache/opendal" target="_blank" rel="noopener">Post on X</a>
+      <button class="act" type="button" data-act="save">Download PNG</button>
+      <button class="act" type="button" data-act="native-share">Share…</button>
+    </div>
+    <p class="sheet-url"><code id="sheet-url"></code></p>
+  </section>
+</div>
+<main id="main" class="record" style="--role:#85a9ff">
+  <p class="eyebrow">Contributor No. 0350</p>
+  <h1>Jorge Hermo</h1>
+  <p class="lede"><b>Storage Cartographer.</b> Landed 34 commits, reviewed 5 pull requests, opened 1 issue and took part in 1 discussion; credited in 4 releases since v0.50.2.</p>
+  <dl class="totals"><div><dt>Commits</dt><dd>34</dd></div><div><dt>Reviews</dt><dd>5</dd></div><div><dt>Issues</dt><dd>1</dd></div><div><dt>Releases</dt><dd>4</dd></div></dl>
+  <h2>Shaped</h2><ul class="places"><li>webhdfs <small>2</small></li><li>yandex_disk <small>2</small></li><li>aliyun_drive <small>2</small></li><li>seafile <small>2</small></li><li>gdrive <small>2</small></li><li>ghac <small>2</small></li></ul>
+  <h2>Latest changes</h2><ul class="log"><li><code>v0.56.0</code> feat: introduce foyer layer <a href="https://github.com/apache/opendal/pull/6366">#6366</a></li><li><code>v0.53.2</code> services/webhdfs: Refactor raw request send in writer and backend <a href="https://github.com/apache/opendal/pull/6113">#6113</a></li><li><code>v0.53.2</code> services/onedrive: Add operation in http context <a href="https://github.com/apache/opendal/pull/6111">#6111</a></li><li><code>v0.53.2</code> services/webhdfs: Add operation in http context <a href="https://github.com/apache/opendal/pull/6112">#6112</a></li><li><code>v0.53.2</code> services/yandex_disk: Add operation in http context <a href="https://github.com/apache/opendal/pull/6064">#6064</a></li><li><code>v0.53.2</code> services/aliyun_drive: Move raw request to core <a href="https://github.com/apache/opendal/pull/6089">#6089</a></li><li><code>v0.53.2</code> services/seafile: Add operation in http context <a href="https://github.com/apache/opendal/pull/6105">#6105</a></li><li><code>v0.53.2</code> services/koofr: Add operation http context <a href="https://github.com/apache/opendal/pull/6096">#6096</a></li><li><code>v0.53.2</code> services/gdrive: Add operation in http context <a href="https://github.com/apache/opendal/pull/6068">#6068</a></li><li><code>v0.53.2</code> services/vercel_blob: Add operation in http context <a href="https://github.com/apache/opendal/pull/6101">#6101</a></li><li><code>v0.53.2</code> services/azblob: Refactor raw request send in writer <a href="https://github.com/apache/opendal/pull/6102">#6102</a></li><li><code>v0.53.2</code> services/seafile: Refactor raw request send in writer and lister <a href="https://github.com/apache/opendal/pull/6104">#6104</a></li><li><code>v0.53.2</code> services/swift: Add operation in http context <a href="https://github.com/apache/opendal/pull/6106">#6106</a></li><li><code>v0.53.2</code> services/webdav: Add operation in http context <a href="https://github.com/apache/opendal/pull/6107">#6107</a></li><li><code>v0.53.2</code> services/azdls: Refactor raw request send in writer and bac… <a href="https://github.com/apache/opendal/pull/6109">#6109</a></li><li><code>v0.53.2</code> services/yandex_disk: Move raw request to core <a href="https://github.com/apache/opendal/pull/6090">#6090</a></li><li><code>v0.53.2</code> services/b2: Add operation in http context <a href="https://github.com/apache/opendal/pull/6066">#6066</a></li><li><code>v0.53.2</code> services/ghac: Add operation http context <a href="https://github.com/apache/opendal/pull/6100">#6100</a></li><li><code>v0.53.2</code> services/ghac: move raw http calls to core <a href="https://github.com/apache/opendal/pull/6095">#6095</a></li><li><code>v0.53.2</code> services/aliyun_drive: Add operation in http context <a href="https://github.com/apache/opendal/pull/6063">#6063</a></li><li><code>v0.53.2</code> services/vercel_artifacts: Add operation http context <a href="https://github.com/apache/opendal/pull/6093">#6093</a></li><li><code>v0.53.2</code> services/pcloud: Add operation http context <a href="https://github.com/apache/opendal/pull/6092">#6092</a></li><li><code>v0.53.2</code> services/gdrive: move raw requests to core <a href="https://github.com/apache/opendal/pull/6088">#6088</a></li><li><code>v0.53.2</code> services/cos: Add operation in http context <a href="https://github.com/apache/opendal/pull/6067">#6067</a></li><li><code>v0.53.2</code> services/alluxio: Add operation in http context <a href="https://github.com/apache/opendal/pull/6065">#6065</a></li><li><code>v0.53.2</code> services/upyun: Add operation in http context <a href="https://github.com/apache/opendal/pull/6062">#6062</a></li><li><code>v0.53.2</code> services/oss: Add operation in http context <a href="https://github.com/apache/opendal/pull/6048">#6048</a></li><li><code>v0.53.2</code> services/http: Add operation in http context <a href="https://github.com/apache/opendal/pull/6043">#6043</a></li><li><code>v0.53.2</code> services/azfile: Add operation in http context <a href="https://github.com/apache/opendal/pull/6044">#6044</a></li><li><code>v0.53.2</code> services/dropbox: Add operation in http context <a href="https://github.com/apache/opendal/pull/6046">#6046</a></li><li><code>v0.53.2</code> services/gcs: Add operation in http context <a href="https://github.com/apache/opendal/pull/6047">#6047</a></li><li><code>v0.51.0</code> core/services-gcs: support user defined metadata <a href="https://github.com/apache/opendal/pull/5276">#5276</a></li><li><code>v0.50.2</code> core/services-azblob: support user defined metadata <a href="https://github.com/apache/opendal/pull/5274">#5274</a></li><li><code>v0.50.2</code> chore: run object_store tests in CI <a href="https://github.com/apache/opendal/pull/5268">#5268</a></li></ul>
+  <h2>Reviews, issues and discussions</h2><ul class="log"><li>reviewed <a href="https://github.com/apache/opendal/pull/6366">#6366</a> feat: introduce foyer layer</li><li>reviewed <a href="https://github.com/apache/opendal/pull/6212">#6212</a> feat(services/azdls): Support parsing Azure Storage configs from connection strings</li><li>reviewed <a href="https://github.com/apache/opendal/pull/6213">#6213</a> RFC-6213: Options API</li><li>started <a href="https://github.com/apache/opendal/discussions/6099">#6099</a> Leverage Justfile to run CI locally and in ghac</li><li>reviewed <a href="https://github.com/apache/opendal/pull/6070">#6070</a> feat(services/s3): Support request payer option</li><li>opened <a href="https://github.com/apache/opendal/issues/5857">#5857</a> `BlockingLayer` example in async context panics</li><li>reviewed <a href="https://github.com/apache/opendal/pull/5444">#5444</a> RFC-5444: Operator From Uri</li></ul>
+  <p class="cta"><a href="../../">See everyone →</a> <a href="https://github.com/jorgehermo9">@jorgehermo9 on GitHub →</a></p>
+  <footer class="foot">
+  <p>Drawn from the public history of <a href="https://github.com/apache/opendal">apache/opendal</a>: 5,567 commits, 5,535 reviews, 2,512 issues and 160 releases, as of Nov 2026. An unofficial community page, not affiliated with or endorsed by the Apache Software Foundation or the Apache OpenDAL project.</p>
+  <p>Don't want a card here? <a href="https://github.com/acking-you/opendal-contributor-cards/issues/new?title=Please+remove+my+card&amp;body=GitHub+login%3A+">Ask to have yours removed</a>; it goes in the next build. Source: <a href="https://github.com/acking-you/opendal-contributor-cards">contributor cards</a>, in Rust and WebAssembly.</p>
+  <p>Apache OpenDAL, OpenDAL, Apache, the Apache feather and the Apache OpenDAL project logo are either registered trademarks or trademarks of the Apache Software Foundation.</p>
+</footer>
+</main>
+<script type="module">import init, * as cards from "../../assets/cards_web.js?v=ed16b83bb7"; init({ module_or_path: "../../assets/cards_web_bg.wasm?v=ed16b83bb7" }).then(() => { window.cards = cards; }, (e) => { document.documentElement.classList.add("flat"); console.error(e); });</script>
+<noscript><style>.loader{display:none}</style></noscript>
+</body>
+</html>
