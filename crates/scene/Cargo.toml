@@ -1,0 +1,11 @@
+[package]
+name = "cards-scene"
+description = "The 3D world's behaviour: layouts, the camera, card physics, picking and the galaxy/focus/unfold story. Pure, testable off the browser."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+glam.workspace = true

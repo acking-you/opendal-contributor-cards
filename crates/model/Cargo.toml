@@ -1,0 +1,12 @@
+[package]
+name = "cards-model"
+description = "The data the site builder and the browser share: every card, the releases, the project's labels."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+postcard.workspace = true
+serde.workspace = true
+thiserror.workspace = true

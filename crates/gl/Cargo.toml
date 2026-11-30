@@ -1,0 +1,26 @@
+[package]
+name = "cards-gl"
+description = "A thin, safe layer over WebGL2: programs with cached uniforms, buffers, textures and render targets."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+js-sys.workspace = true
+thiserror.workspace = true
+wasm-bindgen.workspace = true
+web-sys = { workspace = true, features = [
+  "HtmlCanvasElement",
+  "HtmlImageElement",
+  "WebGl2RenderingContext",
+  "WebGlBuffer",
+  "WebGlFramebuffer",
+  "WebGlProgram",
+  "WebGlRenderbuffer",
+  "WebGlShader",
+  "WebGlTexture",
+  "WebGlUniformLocation",
+  "WebGlVertexArrayObject",
+] }

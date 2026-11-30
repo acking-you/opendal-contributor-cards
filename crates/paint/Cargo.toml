@@ -1,0 +1,11 @@
+[package]
+name = "cards-paint"
+description = "Lays out and paints a card's ink (type, picture, summits, release stripe) onto any 2D surface."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+cards-geom.workspace = true
+cards-model.workspace = true

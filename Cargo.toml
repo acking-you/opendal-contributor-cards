@@ -1,0 +1,57 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "xtask"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+# our crates, lowest first
+cards-model = { path = "crates/model" }
+cards-geom = { path = "crates/geom" }
+cards-source = { path = "crates/source" }
+cards-store = { path = "crates/store" }
+cards-project = { path = "crates/project" }
+cards-git = { path = "crates/git" }
+cards-github = { path = "crates/github" }
+cards-ledger = { path = "crates/ledger" }
+cards-avatars = { path = "crates/avatars" }
+cards-paint = { path = "crates/paint" }
+cards-raster = { path = "crates/raster" }
+cards-scene = { path = "crates/scene" }
+cards-site = { path = "crates/site" }
+cards-gl = { path = "crates/gl" }
+
+# third party, declared once
+anyhow = "1.0.105"
+bytemuck = { version = "1.25.2", features = ["derive"] }
+clap = { version = "4.6.10", features = ["derive"] }
+console_error_panic_hook = "0.1.7"
+fontdue = "0.9.5"
+glam = "0.34.3"
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+js-sys = "0.3.107"
+postcard = { version = "1.1", default-features = false, features = ["alloc"] }
+regex = "1.13.2"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+sha1_smol = "1.0.1"
+tempfile = "3"
+thiserror = "2.0.21"
+tiny-skia = { version = "0.12.0", default-features = false, features = ["std", "simd"] }
+unicode-normalization = "0.1"
+ureq = { version = "3.5.2", features = ["json"] }
+wasm-bindgen = "0.2.130"
+wasm-bindgen-futures = "0.4.80"
+web-sys = "0.3.107"
+
+# the browser build: everything inlined into one module
+[profile.wasm-release]
+inherits = "release"
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"

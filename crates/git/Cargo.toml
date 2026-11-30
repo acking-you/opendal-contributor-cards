@@ -1,0 +1,11 @@
+[package]
+name = "cards-git"
+description = "Reads what the cards need from a clone of the repository: tags, the commit graph, full subjects."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+cards-source.workspace = true
+thiserror.workspace = true

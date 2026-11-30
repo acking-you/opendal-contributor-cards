@@ -1,0 +1,62 @@
+[package]
+name = "cards-web"
+description = "The browser half: the contributor world in WebGL2, from Rust compiled to WebAssembly."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+cards-geom.workspace = true
+cards-gl.workspace = true
+cards-model.workspace = true
+cards-paint.workspace = true
+cards-scene.workspace = true
+console_error_panic_hook.workspace = true
+glam.workspace = true
+js-sys.workspace = true
+thiserror.workspace = true
+wasm-bindgen.workspace = true
+wasm-bindgen-futures.workspace = true
+web-sys = { workspace = true, features = [
+  "AddEventListenerOptions",
+  "Blob",
+  "CanvasGradient",
+  "CanvasRenderingContext2d",
+  "Clipboard",
+  "CssStyleDeclaration",
+  "DeviceOrientationEvent",
+  "Document",
+  "DomRect",
+  "DomTokenList",
+  "Element",
+  "Event",
+  "EventTarget",
+  "History",
+  "HtmlAnchorElement",
+  "HtmlCanvasElement",
+  "HtmlElement",
+  "HtmlImageElement",
+  "HtmlInputElement",
+  "KeyboardEvent",
+  "Location",
+  "MediaQueryList",
+  "MouseEvent",
+  "Navigator",
+  "Node",
+  "NodeList",
+  "Performance",
+  "PointerEvent",
+  "Response",
+  "ShareData",
+  "TextMetrics",
+  "Url",
+  "WebGl2RenderingContext",
+  "WebGlVertexArrayObject",
+  "WheelEvent",
+  "Window",
+  "console",
+] }

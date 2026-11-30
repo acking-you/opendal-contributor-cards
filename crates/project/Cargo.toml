@@ -1,0 +1,11 @@
+[package]
+name = "cards-project"
+description = "Everything about Apache OpenDAL the cards need to know: releases, areas, titles, copy."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+cards-model.workspace = true
+regex.workspace = true

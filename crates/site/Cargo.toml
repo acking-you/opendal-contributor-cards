@@ -1,0 +1,15 @@
+[package]
+name = "cards-site"
+description = "Writes the static site: the world page, a share page per card, the data and the assets."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+cards-model.workspace = true
+sha1_smol.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

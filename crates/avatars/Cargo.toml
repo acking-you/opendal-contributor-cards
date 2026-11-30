@@ -1,0 +1,19 @@
+[package]
+name = "cards-avatars"
+description = "Downloads contributors' pictures once, serves them with the site, and packs them into one atlas."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+cards-model.workspace = true
+cards-store.workspace = true
+image.workspace = true
+serde.workspace = true
+sha1_smol.workspace = true
+thiserror.workspace = true
+ureq.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -1,0 +1,9 @@
+[package]
+name = "cards-geom"
+description = "The geometry every card is cut from: its seeded terrain, summits and rounded outline. Pure, for the browser and the builder alike."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]

@@ -1,0 +1,17 @@
+[package]
+name = "cards-raster"
+description = "Paints cards without a browser (tiny-skia, fontdue, bundled fonts): the pictures that links to cards preview with."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+include = ["src/**", "fonts/**", "Cargo.toml"]
+
+[dependencies]
+cards-geom.workspace = true
+cards-model.workspace = true
+cards-paint.workspace = true
+fontdue.workspace = true
+image.workspace = true
+thiserror.workspace = true
+tiny-skia.workspace = true
