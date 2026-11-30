@@ -81,6 +81,9 @@ fn facet(key: &str, label: &str, role: &str, color: [u8; 3]) -> Facet {
 pub struct Copy {
     pub title: &'static str,
     pub accent: &'static str,
+    /// The lede, where `[words](action)` makes the words a button: `lit-…`
+    /// lights up who did that, `layout:…` arranges everyone, `tour-…` opens
+    /// a card worth seeing.
     pub lede: &'static str,
     pub contribute: &'static str,
 }
@@ -158,7 +161,7 @@ impl Project {
             copy: Copy {
                 title: "One Layer,",
                 accent: "Many Hands.",
-                lede: "Everyone who has landed a change, reviewed a pull request, filed an issue or answered a question in OpenDAL, numbered in the order they first showed up. Every card is cut from its owner's work: a landscape whose summits are the services and bindings they shaped, and a bar for every release they are in.",
+                lede: "Everyone who has [landed a change](lit-commits), [reviewed a pull request](lit-reviews), [filed an issue](lit-issues) or [answered a question](lit-discussions) in OpenDAL, [numbered in the order they first showed up](layout:wall). Every card is cut from its owner's work: [a landscape whose summits are the services and bindings they shaped](tour-land), and [a bar for every release they are in](tour-releases).",
                 contribute: "https://github.com/apache/opendal/blob/main/CONTRIBUTING.md",
             },
             // final releases of the core line; release candidates and

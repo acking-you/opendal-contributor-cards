@@ -31,9 +31,16 @@ pub enum PointerKind {
 pub enum Action {
     Focused(usize),
     Unfocused,
-    Flipped { back: bool },
+    Flipped {
+        back: bool,
+    },
     Unfolded(bool),
     Hovered(Option<usize>),
+    /// The pointer came onto (or left) a part of the card in focus, by its
+    /// index in [`Director::set_hero_spots`].
+    SpotHovered(Option<usize>),
+    /// A part of the card in focus was clicked.
+    Spot(usize),
 }
 
 /// Where on screen the card in focus should sit, as fractions of the
@@ -72,6 +79,13 @@ pub struct Hero {
     pub back: bool,
     /// How far the lean towards the pointer goes, x and y (radians).
     pub tilt: Vec2,
+    /// Where the light catches the face that is showing (card units from its
+    /// top left), and how strongly (0-1).
+    pub glare: [f32; 3],
+    /// The part under the pointer (x, y, width, height in card units), how
+    /// lit it is (0-1) and on which face (0 the front, 1 the back).
+    pub spot: [f32; 4],
+    pub spot_on: [f32; 2],
 }
 
 impl Hero {
@@ -99,6 +113,22 @@ pub struct Frame<'a> {
     pub spread: f32,
     /// How strongly the cards' halos glow in this layout.
     pub halo: f32,
+    /// Where the mouse meets the world (xyz), and how strongly the world
+    /// feels it there (w, 0-1).
+    pub cursor: [f32; 4],
+    /// The direction from the eye through the mouse (xyz), and the same
+    /// strength (w).
+    pub cursor_dir: [f32; 4],
+    /// Shockwaves from taps: where each started (xyz) and how long ago (w,
+    /// seconds; below zero for none).
+    pub ripples: [[f32; 4]; RIPPLES],
+    /// A shooting star launched by a tap on the sky: the direction from the
+    /// eye it starts from (xyz) and how long ago (w, seconds; below zero for
+    /// none).
+    pub wish: [f32; 4],
+    /// Where the light comes from over unfolded land, steered by the mouse
+    /// (-1 to 1 each way).
+    pub sun: Vec2,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -112,6 +142,8 @@ struct Body {
     hover_v: f32,
     matched: f32,
     dim: f32,
+    /// How near the mouse it is on screen (0-1), smoothed.
+    near: f32,
     /// Seconds before it starts for a new layout, so the crowd moves as a wave.
     delay: f32,
 }
@@ -145,6 +177,32 @@ const ZOOM: (f32, f32) = (0.12, 2.2);
 const UNFOLD_ZOOM: (f32, f32) = (0.55, 4.5);
 /// How far the crowd clears around the card in focus.
 const CLEARING: f32 = 7.0;
+
+/// How many shockwaves can run at once.
+pub const RIPPLES: usize = 4;
+/// A shockwave's speed (card widths a second), the width of its crest, how
+/// fast it dies away (per second) and how long it is kept.
+pub const RIPPLE_SPEED: f32 = 11.0;
+pub const RIPPLE_WIDTH: f32 = 2.6;
+pub const RIPPLE_FADE: f32 = 0.85;
+const RIPPLE_LIFE: f32 = 4.5;
+/// How far the crest lifts a card.
+const RIPPLE_LIFT: f32 = 1.8;
+/// How far out (in galaxy radii) a tap still lands on the floor; past it the
+/// view is all sky, and a tap there launches a shooting star.
+const SKY_FROM: f32 = 2.6;
+/// How long a launched shooting star takes to burn out, in seconds.
+pub const WISH_LIFE: f32 = 1.6;
+
+/// The height of a shockwave's crest `d` from where it started, `age`
+/// seconds on (0-1); the shaders draw the same wave.
+pub fn ripple_wave(d: f32, age: f32) -> f32 {
+    if age < 0.0 {
+        return 0.0;
+    }
+    let x = (d - RIPPLE_SPEED * age) / RIPPLE_WIDTH;
+    (-x * x).exp() * (-age * RIPPLE_FADE).exp()
+}
 
 pub struct Director {
     infos: Vec<CardInfo>,
@@ -192,6 +250,35 @@ pub struct Director {
     /// own units (x right, y up, z out of the card), with their words.
     hero_marks: Vec<(Vec3, String, String, LabelKind)>,
     actions: Vec<Action>,
+    /// The mouse over the world, while it is there (a finger leaves no trace).
+    mouse: Option<Vec2>,
+    /// How far the view leans after the mouse (yaw, pitch), as laid over the
+    /// camera this frame.
+    parallax: Vec2,
+    /// Where the mouse meets the world, and how strongly it is felt there.
+    cursor: Vec3,
+    cursor_on: f32,
+    /// Shockwaves from taps: where, and when.
+    ripples: Vec<(Vec3, f32)>,
+    /// The shooting star last launched from the sky: from where, and when.
+    wish: Option<(Vec3, f32)>,
+    /// The hovered card, held where the pointer found it so it waits to be
+    /// clicked.
+    hold: Option<(usize, Vec3)>,
+    /// The parts of the card in focus that answer to the pointer: on which
+    /// face (true for the back) and where on it.
+    spots: Vec<(bool, [f32; 4])>,
+    spot_hover: Option<usize>,
+    /// The part last lit, kept while its light fades.
+    spot_lit: (bool, [f32; 4]),
+    spot_on: f32,
+    /// Where the light catches the card in focus, and how strongly.
+    glare: Vec2,
+    glare_on: f32,
+    /// Where the light comes from over unfolded land.
+    sun: Vec2,
+    /// Seconds left of the sun going round by itself.
+    sun_sweep: f32,
     pub reduced_motion: bool,
 }
 
@@ -259,6 +346,21 @@ impl Director {
             spread_t: 0.0,
             hero_marks: Vec::new(),
             actions: Vec::new(),
+            mouse: None,
+            parallax: Vec2::ZERO,
+            cursor: Vec3::ZERO,
+            cursor_on: 0.0,
+            ripples: Vec::new(),
+            wish: None,
+            hold: None,
+            spots: Vec::new(),
+            spot_hover: None,
+            spot_lit: (false, [0.0; 4]),
+            spot_on: 0.0,
+            glare: Vec2::new(500.0, 315.0),
+            glare_on: 0.0,
+            sun: Vec2::ZERO,
+            sun_sweep: 0.0,
             reduced_motion: false,
         };
         d.layout.place(
@@ -282,6 +384,7 @@ impl Director {
                 hover_v: 0.0,
                 matched: 0.0,
                 dim: 0.0,
+                near: 0.0,
                 delay: 0.15 + 1.1 * (i as f32 / n.max(1) as f32).sqrt(),
             });
         }
@@ -359,6 +462,7 @@ impl Director {
         }
         self.since_layout = 10.0;
         self.spread_t = 10.0;
+        self.parallax = Vec2::ZERO;
         self.cam.target = self.goal.target;
         self.cam.yaw = self.goal.yaw;
         self.cam.pitch = self.goal.pitch;
@@ -370,6 +474,31 @@ impl Director {
             inst.pos = b.pos.to_array();
             inst.scale = b.scale;
         }
+    }
+
+    /// Gathers everyone back into the heart and lets them burst out again,
+    /// as when the page first opened, with a shockwave from the heart.
+    pub fn replay_intro(&mut self) {
+        if self.focus.is_some() {
+            self.unfocus();
+        }
+        let n = self.infos.len().max(1) as f32;
+        for (i, (b, t)) in self.bodies.iter_mut().zip(&self.targets).enumerate() {
+            let seed = self.infos.get(i).map_or(0.0, |c| c.seed);
+            b.pos = t.pos * 0.04 + Vec3::new(seed - 0.5, seed * 0.3, 0.5 - seed) * 0.6;
+            b.vel = Vec3::ZERO;
+            b.scale = 0.05;
+            b.scale_v = 0.0;
+            b.delay = 0.15 + 1.1 * (i as f32 / n).sqrt();
+        }
+        self.since_layout = 0.0;
+        self.spread_t = 0.0;
+        self.hold = None;
+        if !self.reduced_motion {
+            self.cam.distance *= 1.5;
+            self.orbit_vel = Vec2::new(0.6, 0.0);
+        }
+        self.ripple(Vec3::new(0.0, 0.4, 0.0));
     }
 
     pub fn set_layout(&mut self, layout: Layout) {
@@ -404,6 +533,70 @@ impl Director {
         self.hero_marks = marks;
     }
 
+    /// The parts of the card in focus that answer to the pointer: for each,
+    /// whether it is on the back, and where (x, y, width, height in card
+    /// units from that face's top left, as the reader sees it).
+    pub fn set_hero_spots(&mut self, spots: Vec<(bool, [f32; 4])>) {
+        self.spots = spots;
+        if self.spot_hover.take().is_some() {
+            self.actions.push(Action::SpotHovered(None));
+        }
+    }
+
+    /// The part of the card in focus under the mouse.
+    pub fn hovered_spot(&self) -> Option<usize> {
+        self.spot_hover
+    }
+
+    /// Where the mouse is over the world, if it is.
+    pub fn mouse(&self) -> Option<Vec2> {
+        self.mouse
+    }
+
+    /// Sends the sun once round the unfolded land, to show its shadows.
+    pub fn sweep_sun(&mut self) {
+        if self.mode == Mode::Unfold && !self.reduced_motion {
+            self.sun_sweep = 4.0;
+        }
+    }
+
+    /// Sends a shockwave through the world from `at`.
+    pub fn ripple(&mut self, at: Vec3) {
+        if self.reduced_motion {
+            return;
+        }
+        self.ripples.push((at, self.time));
+        if self.ripples.len() > RIPPLES {
+            self.ripples.remove(0);
+        }
+    }
+
+    /// Launches a shooting star from the sky in the direction `dir` from the
+    /// eye.
+    pub fn wish(&mut self, dir: Vec3) {
+        if self.reduced_motion {
+            return;
+        }
+        self.wish = Some((dir.normalize_or(Vec3::Y), self.time));
+    }
+
+    /// Where a point of the screen meets the world: the galaxy's plane, or
+    /// in the other layouts a plane through what the camera looks at.
+    pub fn world_at(&self, px: Vec2) -> Option<Vec3> {
+        let ray = self.cam.ray(self.ndc(px));
+        let (origin, normal) = if self.layout == Layout::Galaxy {
+            (Vec3::ZERO, Vec3::Y)
+        } else {
+            (self.cam.target, -self.cam.forward())
+        };
+        let facing = ray.dir.dot(normal);
+        if facing.abs() < 1e-4 {
+            return None;
+        }
+        let t = (origin - ray.origin).dot(normal) / facing;
+        (t > 0.0).then(|| ray.origin + ray.dir * t)
+    }
+
     pub fn focus(&mut self, index: usize) {
         if index >= self.infos.len() || self.focus == Some(index) {
             return;
@@ -412,6 +605,9 @@ impl Director {
             // straight from one card to the next: the old one goes home
             self.release_hero();
         }
+        // the old card's parts are no longer there
+        self.set_hero_spots(Vec::new());
+        self.hold = None;
         let from = self.instances.get(index).copied().unwrap_or_default();
         self.hero_from = (
             Vec3::from_array(from.pos),
@@ -458,6 +654,7 @@ impl Director {
             return;
         }
         self.release_hero();
+        self.set_hero_spots(Vec::new());
         self.mode = Mode::Galaxy;
         let (target, distance, pitch) = self.layout.home(self.infos.len());
         self.goal = Goal {
@@ -636,8 +833,38 @@ impl Director {
             .is_some()
     }
 
+    /// The part of the card in focus under a point of the screen, once the
+    /// card has come all the way and stands up.
+    fn spot_at(&self, px: Vec2) -> Option<usize> {
+        if self.mode != Mode::Focus || self.spots.is_empty() {
+            return None;
+        }
+        let h = self.hero().filter(|h| h.presence > 0.9)?;
+        let (_, [x, y]) = self.cam.ray(self.ndc(px)).hit_card(h.pos, h.rot, h.scale)?;
+        // the back reads mirrored, as it is painted to be seen from behind
+        let u = if h.back { 0.5 - x } else { x + 0.5 } * 1000.0;
+        let v = (CARD_ASPECT / 2.0 - y) * 1000.0;
+        self.spots.iter().position(|&(back, [sx, sy, sw, sh])| {
+            back == h.back && u >= sx && u <= sx + sw && v >= sy && v <= sy + sh
+        })
+    }
+
+    fn hover_spot(&mut self, px: Option<Vec2>) {
+        let hit = px.and_then(|p| self.spot_at(p));
+        if hit != self.spot_hover {
+            self.spot_hover = hit;
+            if let Some(&s) = hit.and_then(|i| self.spots.get(i)) {
+                self.spot_lit = s;
+            }
+            self.actions.push(Action::SpotHovered(hit));
+        }
+    }
+
     pub fn pointer_down(&mut self, id: i32, kind: PointerKind, px: Vec2) {
         self.idle = 0.0;
+        if kind == PointerKind::Mouse {
+            self.mouse = Some(px);
+        }
         self.pointers.retain(|p| p.0 != id);
         self.pointers.push((id, px));
         if self.pointers.len() == 2 {
@@ -668,6 +895,9 @@ impl Director {
         if let Some(p) = self.pointers.iter_mut().find(|p| p.0 == id) {
             p.1 = px;
         }
+        if kind == PointerKind::Mouse {
+            self.mouse = Some(px);
+        }
         if let (Some(start), Some(now)) = (self.pinch, self.pinch_span()) {
             self.idle = 0.0;
             let ratio = now / start;
@@ -679,6 +909,11 @@ impl Director {
             if kind == PointerKind::Mouse {
                 self.idle = 0.0;
                 self.hover_at(px);
+                if self.mode == Mode::Focus {
+                    // the card turns to the mouse, and its parts light up
+                    self.lean_towards(px);
+                    self.hover_spot(Some(px));
+                }
             }
             return;
         };
@@ -688,6 +923,7 @@ impl Director {
             drag.moved = true;
         }
         if drag.moved {
+            self.hover_spot(None);
             let v = delta / dt.max(1.0 / 240.0);
             drag.vel = drag.vel.lerp(v, 0.35);
             match self.mode {
@@ -768,9 +1004,12 @@ impl Director {
     }
 
     pub fn pointer_leave(&mut self) {
+        self.mouse = None;
         if self.hover.take().is_some() {
             self.actions.push(Action::Hovered(None));
         }
+        self.hold = None;
+        self.hover_spot(None);
         self.tilt_x.target = 0.0;
         self.tilt_y.target = 0.0;
     }
@@ -784,12 +1023,26 @@ impl Director {
         match self.mode {
             Mode::Galaxy => {
                 if let Some(i) = self.card_near(px, tolerance) {
+                    if let Some(c) = self.instances.get(i) {
+                        self.ripple(Vec3::from_array(c.pos));
+                    }
                     self.focus(i);
+                } else {
+                    // the floor near the disk takes a shockwave; out past it,
+                    // where the view meets the sky, a star falls instead
+                    let edge = SKY_FROM * crate::layout::galaxy_radius(self.infos.len());
+                    match self.world_at(px).filter(|at| at.length() < edge) {
+                        Some(at) => self.ripple(at),
+                        None => self.wish(self.cam.ray(self.ndc(px)).dir),
+                    }
                 }
             }
             Mode::Focus => {
                 if self.on_hero(px) {
-                    self.flip();
+                    match self.spot_at(px) {
+                        Some(s) => self.actions.push(Action::Spot(s)),
+                        None => self.flip(),
+                    }
                 } else if let Some(i) = self.card_at(px).filter(|_| self.presence.x > 0.9) {
                     self.focus(i);
                 } else {
@@ -807,11 +1060,13 @@ impl Director {
         };
         if hit != self.hover {
             self.hover = hit;
+            // held where it was found, so it waits for the click
+            self.hold = hit.and_then(|i| self.bodies.get(i).map(|b| (i, b.pos)));
             self.actions.push(Action::Hovered(hit));
         }
     }
 
-    /// The card in focus leans towards the pointer.
+    /// The card in focus turns to face the pointer.
     fn lean_towards(&mut self, px: Vec2) {
         let Some(h) = self.hero() else { return };
         let Some(c) = self.cam.project(h.pos) else {
@@ -821,8 +1076,8 @@ impl Director {
         let half = Vec2::new(0.42 * self.stage.w, 0.42 * self.stage.h) * 2.0;
         let rel =
             ((p - c) / half.max(Vec2::splat(0.05))).clamp(Vec2::splat(-1.0), Vec2::splat(1.0));
-        self.tilt_x.target = -rel.y * 0.14;
-        self.tilt_y.target = rel.x * 0.19;
+        self.tilt_x.target = -rel.y * 0.22;
+        self.tilt_y.target = rel.x * 0.3;
     }
 
     /// A phone's tilt, from its orientation (degrees), leans the card.
@@ -938,6 +1193,9 @@ impl Director {
             unfold: self.unfold.x.clamp(0.0, 1.2),
             back,
             tilt,
+            glare: [self.glare.x, self.glare.y, self.glare_on * p],
+            spot: self.spot_lit.1,
+            spot_on: [self.spot_on, if self.spot_lit.0 { 1.0 } else { 0.0 }],
         }
     }
 
@@ -949,11 +1207,19 @@ impl Director {
         self.since_layout += dt;
         self.idle += dt;
         let still = self.reduced_motion;
+        // the lean after the mouse is laid over the camera, never into it
+        self.cam.yaw -= self.parallax.x;
+        self.cam.pitch -= self.parallax.y;
 
         // the camera
         let n = self.infos.len();
-        if self.mode == Mode::Galaxy && self.idle > 4.0 && !still && self.drag.is_none() {
-            self.goal.yaw += 0.028 * dt;
+        if self.mode == Mode::Galaxy
+            && self.idle > 2.5
+            && !still
+            && self.drag.is_none()
+            && self.hover.is_none()
+        {
+            self.goal.yaw += 0.035 * dt;
         }
         if self.mode != Mode::Focus {
             self.goal.yaw += self.orbit_vel.x * dt;
@@ -997,6 +1263,47 @@ impl Director {
             self.cam.distance = ln.exp();
             self.cam.shift = self.cam.shift.lerp(self.goal.shift, k_slow);
         }
+        // the whole view leans a little after the mouse
+        let lean = match (self.mode, self.mouse, self.drag) {
+            (Mode::Galaxy, Some(px), None) if !still => {
+                let p = self.ndc(px).clamp(Vec2::splat(-1.0), Vec2::splat(1.0));
+                Vec2::new(p.x * 0.07, -p.y * 0.045)
+            }
+            _ => Vec2::ZERO,
+        };
+        self.parallax += (lean - self.parallax) * (1.0 - (-2.5 * dt).exp());
+        self.cam.yaw += self.parallax.x;
+        self.cam.pitch += self.parallax.y;
+
+        // where the mouse meets the world
+        let felt = match (self.mode, self.mouse, self.drag) {
+            (Mode::Galaxy, Some(px), None) if !still => self.world_at(px),
+            _ => None,
+        };
+        match felt {
+            Some(p) => {
+                if self.cursor_on < 0.02 {
+                    self.cursor = p;
+                } else {
+                    self.cursor = self.cursor.lerp(p, 1.0 - (-14.0 * dt).exp());
+                }
+                self.cursor_on += (1.0 - self.cursor_on) * (1.0 - (-5.0 * dt).exp());
+            }
+            None => self.cursor_on *= (-4.0 * dt).exp(),
+        }
+        let cursor_dir = self
+            .mouse
+            .map_or(Vec3::ZERO, |px| self.cam.ray(self.ndc(px)).dir);
+        self.ripples.retain(|(_, t0)| self.time - t0 < RIPPLE_LIFE);
+        self.wish = self.wish.filter(|(_, t0)| self.time - t0 < WISH_LIFE);
+        let wish = self.wish.map_or([0.0, 0.0, 0.0, -1.0], |(d, t0)| {
+            [d.x, d.y, d.z, self.time - t0]
+        });
+        let waves: Vec<(Vec3, f32)> = self
+            .ripples
+            .iter()
+            .map(|&(o, t0)| (o, self.time - t0))
+            .collect();
 
         // the hero's springs
         for s in [
@@ -1015,6 +1322,59 @@ impl Director {
         if self.presence.x < 0.02 && self.presence.target == 0.0 {
             self.leaving = None;
         }
+        // the light on the card in focus follows the mouse across it, and
+        // the part under the mouse lights up
+        let glare_goal = match (self.focus, self.mouse) {
+            (Some(i), Some(px)) if self.mode == Mode::Focus => {
+                let h = self.hero_pose(i);
+                self.cam
+                    .ray(self.ndc(px))
+                    .hit_plane(h.pos, h.rot, h.scale)
+                    .map(|(_, [x, y])| {
+                        let u = if h.back { 0.5 - x } else { x + 0.5 };
+                        let off = (x.abs() - 0.5).max(0.0) + (y.abs() - CARD_ASPECT / 2.0).max(0.0);
+                        (
+                            Vec2::new(u * 1000.0, (CARD_ASPECT / 2.0 - y) * 1000.0),
+                            (-off * 5.0).exp(),
+                        )
+                    })
+            }
+            // without a mouse, the light follows the card's lean
+            (Some(_), None) if self.mode == Mode::Focus => Some((
+                Vec2::new(
+                    500.0 + self.tilt_y.x * 1500.0,
+                    315.0 - self.tilt_x.x * 1500.0,
+                ),
+                0.45,
+            )),
+            _ => None,
+        };
+        let (glare_at, glare_on) = glare_goal.unwrap_or((self.glare, 0.0));
+        if self.glare_on < 0.02 {
+            self.glare = glare_at;
+        } else {
+            self.glare = self.glare.lerp(glare_at, 1.0 - (-16.0 * dt).exp());
+        }
+        self.glare_on += (glare_on - self.glare_on) * (1.0 - (-6.0 * dt).exp());
+        let spot_goal = if self.spot_hover.is_some() && self.mode == Mode::Focus {
+            1.0
+        } else {
+            0.0
+        };
+        self.spot_on += (spot_goal - self.spot_on) * (1.0 - (-12.0 * dt).exp());
+        // over unfolded land, the sun goes where the mouse goes
+        self.sun_sweep = (self.sun_sweep - dt).max(0.0);
+        let sun_goal = match (self.mode, self.mouse) {
+            (Mode::Unfold, _) if self.sun_sweep > 0.0 => {
+                let a = (4.0 - self.sun_sweep) * std::f32::consts::TAU / 4.0;
+                Vec2::new(a.cos(), a.sin()) * 0.9
+            }
+            (Mode::Unfold, Some(px)) if !still => {
+                (self.ndc(px) - self.stage_shift()).clamp(Vec2::splat(-1.0), Vec2::splat(1.0))
+            }
+            _ => Vec2::ZERO,
+        };
+        self.sun += (sun_goal - self.sun) * (1.0 - (-3.0 * dt).exp());
 
         // the crowd
         self.layout.place(
@@ -1033,6 +1393,16 @@ impl Director {
             0.0
         };
         let since = self.since_layout;
+        // a lens follows the mouse over the crowd: what is near it swells
+        // and comes forward
+        let lens = match (self.mode, self.mouse, self.drag) {
+            (Mode::Galaxy, Some(px), None) if !still => Some(px),
+            _ => None,
+        };
+        let vp = self.cam.view_proj();
+        let reach = (self.viewport.y * 0.13).clamp(70.0, 150.0);
+        let viewport = self.viewport;
+        let flat = self.layout == Layout::Galaxy;
         for (i, (b, t)) in self.bodies.iter_mut().zip(&self.targets).enumerate() {
             let mut target = t.pos;
             if clearing > 0.0 {
@@ -1053,6 +1423,9 @@ impl Director {
                     _ => 1.0,
                 };
             if hovered {
+                if let Some((_, at)) = self.hold.filter(|h| h.0 == i) {
+                    target = at;
+                }
                 target += (eye - target).normalize_or(Vec3::Z) * 0.35;
             }
             if still || since > b.delay {
@@ -1091,20 +1464,62 @@ impl Director {
                 _ => 0.0,
             };
             b.dim += (d_goal - b.dim) * (1.0 - (-6.0 * dt).exp());
+            let near_goal = match lens {
+                Some(m) if matched != Some(false) => {
+                    let c = vp * b.pos.extend(1.0);
+                    if c.w > 0.05 {
+                        let at = Vec2::new(
+                            (c.x / c.w + 1.0) / 2.0 * viewport.x,
+                            (1.0 - c.y / c.w) / 2.0 * viewport.y,
+                        );
+                        let d = at.distance(m) / reach;
+                        (-d * d).exp()
+                    } else {
+                        0.0
+                    }
+                }
+                _ => 0.0,
+            };
+            b.near += (near_goal - b.near) * (1.0 - (-10.0 * dt).exp());
         }
         let hero = self.focus.map(|i| self.hero_pose(i));
         for (i, (inst, b)) in self.instances.iter_mut().zip(&self.bodies).enumerate() {
             let hidden = Some(i) == self.focus;
+            // the shockwaves lift what they pass, the lens draws it forward
+            let mut pos = b.pos;
+            let mut crest = 0.0;
+            for &(o, age) in &waves {
+                let wv = if flat {
+                    let d = Vec2::new(pos.x - o.x, pos.z - o.z).length();
+                    let wv = ripple_wave(d, age);
+                    pos.y += RIPPLE_LIFT * wv;
+                    wv
+                } else {
+                    let away = (pos - o).normalize_or(Vec3::Y);
+                    let wv = ripple_wave(pos.distance(o), age);
+                    pos += away * RIPPLE_LIFT * 0.8 * wv;
+                    wv
+                };
+                crest += wv;
+            }
+            pos += (eye - pos).normalize_or(Vec3::Z) * (0.9 * b.near);
+            // a card on a crest swells and lights as under the lens, so the
+            // wave reads as a ring running out through the crowd
+            let glow = (b.near + 0.85 * crest).min(1.0);
             *inst = Instance {
-                pos: b.pos.to_array(),
+                pos: pos.to_array(),
                 scale: if hidden {
                     0.0
                 } else {
-                    b.scale * (1.0 + 0.12 * b.hover)
+                    b.scale * (1.0 + 0.12 * b.hover) * (1.0 + 0.32 * glow)
                 },
                 rot: b.rot.to_array(),
-                state: [b.hover, b.matched, b.dim, 0.0],
+                state: [b.hover, b.matched, b.dim, glow],
             };
+        }
+        // the galaxy keeps turning under a still mouse: what is under it now
+        if let (Some(px), None, Mode::Galaxy) = (self.mouse, self.drag, self.mode) {
+            self.hover_at(px);
         }
 
         // the words in the world
@@ -1136,6 +1551,10 @@ impl Director {
         self.galaxy += (g_goal - self.galaxy) * (1.0 - (-2.5 * dt).exp());
         self.halo += (self.layout.halo() - self.halo) * (1.0 - (-2.5 * dt).exp());
         let spread = smooth(((self.spread_t - 0.1) / 2.2).clamp(0.0, 1.0));
+        let mut ripples = [[0.0, 0.0, 0.0, -1.0]; RIPPLES];
+        for (slot, &(o, age)) in ripples.iter_mut().zip(&waves) {
+            *slot = [o.x, o.y, o.z, age];
+        }
         Frame {
             camera,
             view_proj: camera.view_proj(),
@@ -1149,6 +1568,11 @@ impl Director {
             galaxy: self.galaxy,
             spread,
             halo: self.halo,
+            cursor: [self.cursor.x, self.cursor.y, self.cursor.z, self.cursor_on],
+            cursor_dir: [cursor_dir.x, cursor_dir.y, cursor_dir.z, self.cursor_on],
+            ripples,
+            wish,
+            sun: self.sun,
         }
     }
 
@@ -1296,9 +1720,150 @@ mod tests {
         for layout in Layout::ALL {
             d.set_layout(layout);
             run(&mut d, 4.0);
-            // some layouts turn slowly; nothing races
+            // the layouts turn, the galaxy fastest; nothing races
             let fastest = d.bodies.iter().map(|b| b.vel.length()).fold(0.0, f32::max);
-            assert!(fastest < 0.6, "{layout:?}: {fastest}");
+            assert!(fastest < 1.0, "{layout:?}: {fastest}");
         }
+    }
+
+    #[test]
+    fn the_card_in_focus_turns_to_a_mouse_that_only_hovers() {
+        let mut d = director(60);
+        run(&mut d, 2.0);
+        d.focus(5);
+        run(&mut d, 2.0);
+        let c = d
+            .cam
+            .project(d.hero().expect("a hero").pos)
+            .expect("in front");
+        let centre = Vec2::new(
+            (c.x + 1.0) / 2.0 * d.viewport.x,
+            (1.0 - c.y) / 2.0 * d.viewport.y,
+        );
+        // no button held
+        d.pointer_move(
+            9,
+            PointerKind::Mouse,
+            centre + Vec2::new(200.0, -120.0),
+            1.0 / 60.0,
+        );
+        run(&mut d, 1.0);
+        let h = d.hero().expect("a hero");
+        assert!(h.tilt.y > 0.05, "turns towards the right: {:?}", h.tilt);
+        // a turn the other way about x lifts the face towards the top
+        assert!(h.tilt.x < -0.02, "and up: {:?}", h.tilt);
+        let normal = h.rot * Vec3::Z;
+        let to_eye = (d.cam.eye() - h.pos).normalize();
+        assert!(normal.dot(d.cam.up()) > to_eye.dot(d.cam.up()), "faces up");
+        assert!(h.glare[2] > 0.3, "the light follows: {:?}", h.glare);
+        d.pointer_leave();
+        run(&mut d, 1.5);
+        assert!(d.hero().expect("a hero").tilt.length() < 0.02);
+    }
+
+    #[test]
+    fn a_part_of_the_card_answers_instead_of_turning_it() {
+        let mut d = director(40);
+        run(&mut d, 2.0);
+        d.focus(2);
+        run(&mut d, 2.0);
+        let _ = d.take_actions();
+        // a part in the middle of the front, another on the back
+        d.set_hero_spots(vec![
+            (false, [450.0, 265.0, 100.0, 100.0]),
+            (true, [0.0, 0.0, 10.0, 10.0]),
+        ]);
+        let c = d
+            .cam
+            .project(d.hero().expect("a hero").pos)
+            .expect("in front");
+        let mid = Vec2::new(
+            (c.x + 1.0) / 2.0 * d.viewport.x,
+            (1.0 - c.y) / 2.0 * d.viewport.y,
+        );
+        d.pointer_move(3, PointerKind::Mouse, mid, 1.0 / 60.0);
+        assert_eq!(d.hovered_spot(), Some(0));
+        assert_eq!(d.take_actions(), vec![Action::SpotHovered(Some(0))]);
+        d.pointer_down(3, PointerKind::Mouse, mid);
+        d.pointer_up(3, mid);
+        assert_eq!(d.take_actions(), vec![Action::Spot(0)]);
+        assert!(!d.showing_back(), "it did not turn over");
+        run(&mut d, 0.5);
+        assert!(d.hero().expect("a hero").spot_on[0] > 0.9);
+    }
+
+    #[test]
+    fn a_tap_on_nothing_sends_a_shockwave_and_the_mouse_draws_cards_forward() {
+        let mut d = director(300);
+        run(&mut d, 4.0);
+        // a corner of the sky, well off the disk's cards
+        let empty = Vec2::new(4.0, d.viewport.y - 4.0);
+        assert!(d.card_near(empty, 8.0).is_none());
+        if d.world_at(empty).is_some() {
+            d.pointer_down(1, PointerKind::Touch, empty);
+            d.pointer_up(1, empty);
+            assert_eq!(d.mode(), Mode::Galaxy);
+            let f = d.update(1.0 / 60.0);
+            assert!(f.ripples.iter().any(|r| r[3] >= 0.0), "{:?}", f.ripples);
+        }
+        // the mouse over a card swells it and the cards around it
+        let at = on_screen(&d, 40);
+        d.pointer_move(2, PointerKind::Mouse, at, 1.0 / 60.0);
+        run(&mut d, 0.6);
+        let f = d.update(1.0 / 60.0);
+        assert!(
+            f.cursor[3] > 0.8,
+            "the world feels the mouse: {:?}",
+            f.cursor
+        );
+        let near = f.instances.iter().map(|c| c.state[3]).fold(0.0, f32::max);
+        assert!(near > 0.5, "{near}");
+        let far = f.instances.iter().filter(|c| c.state[3] < 0.01).count();
+        assert!(far > 150, "the lens is local: {far}");
+    }
+
+    #[test]
+    fn a_tap_on_the_sky_launches_a_shooting_star() {
+        let mut d = director(300);
+        run(&mut d, 4.0);
+        // the top edge of the view looks out far past the disk
+        let sky = Vec2::new(d.viewport.x / 2.0, 2.0);
+        assert!(d.card_near(sky, 8.0).is_none());
+        d.pointer_down(1, PointerKind::Touch, sky);
+        d.pointer_up(1, sky);
+        let f = d.update(1.0 / 60.0);
+        assert!(f.wish[3] >= 0.0, "{:?}", f.wish);
+        assert!(
+            f.ripples.iter().all(|r| r[3] < 0.0),
+            "no shockwave out there"
+        );
+        run(&mut d, WISH_LIFE + 0.1);
+        assert!(d.update(1.0 / 60.0).wish[3] < 0.0, "it burns out");
+    }
+
+    #[test]
+    fn replaying_the_start_gathers_everyone_at_the_heart() {
+        let mut d = director(80);
+        run(&mut d, 4.0);
+        d.replay_intro();
+        let _ = d.update(1.0 / 60.0);
+        let r = galaxy_radius_for(&d);
+        let spread = d.bodies.iter().map(|b| b.pos.length()).fold(0.0, f32::max);
+        assert!(spread < r * 0.2, "{spread} of {r}");
+        run(&mut d, 4.0);
+        let spread = d.bodies.iter().map(|b| b.pos.length()).fold(0.0, f32::max);
+        assert!(spread > r * 0.7, "out again: {spread} of {r}");
+    }
+
+    fn galaxy_radius_for(d: &Director) -> f32 {
+        crate::layout::galaxy_radius(d.len())
+    }
+
+    #[test]
+    fn a_shockwave_is_a_crest_that_travels_and_fades() {
+        assert!(ripple_wave(0.0, 0.0) > 0.99);
+        assert!(ripple_wave(RIPPLE_SPEED, 1.0) > ripple_wave(0.0, 1.0));
+        assert!(ripple_wave(RIPPLE_SPEED * 3.0, 3.0) < ripple_wave(RIPPLE_SPEED, 1.0));
+        assert_eq!(ripple_wave(5.0, -1.0), 0.0);
     }
 }

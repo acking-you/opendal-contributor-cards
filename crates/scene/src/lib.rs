@@ -12,10 +12,13 @@ mod pick;
 mod spring;
 
 pub use camera::Camera;
-pub use director::{Action, Director, Frame, Hero, Mode, PointerKind, Stage};
+pub use director::{
+    Action, Director, Frame, Hero, Mode, PointerKind, RIPPLE_FADE, RIPPLE_SPEED, RIPPLE_WIDTH,
+    RIPPLES, Stage, ripple_wave,
+};
 pub use layout::{
-    ARM_PULL, ARMS, CardInfo, Label, LabelKind, Layout, PATTERN_SPEED, Placement, arm_phase,
-    facing, galaxy_radius, galaxy_thickness,
+    ARM_PULL, ARMS, CardInfo, DUST_FLOW, Label, LabelKind, Layout, PATTERN_SPEED, Placement,
+    arm_phase, facing, galaxy_radius, galaxy_thickness,
 };
 pub use pick::{Ray, pick};
 pub use spring::{Spring, damp, damp_vec3};
@@ -31,6 +34,6 @@ pub struct Instance {
     pub scale: f32,
     pub rot: [f32; 4],
     /// Hovered (0-1), matched by the search (0-1), dimmed (0-1), and how
-    /// much it has turned to face away (for drawing order, unused by most).
+    /// near the mouse it is (0-1), which swells it under the lens.
     pub state: [f32; 4],
 }

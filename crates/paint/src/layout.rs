@@ -25,11 +25,57 @@ pub struct Env<'a, I> {
     pub face: Option<Face<'a, I>>,
 }
 
+/// A part of a face that means something on its own, and where it was
+/// painted: `rect` is x, y, width and height in card units from the face's
+/// top left, as the reader sees that face.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Spot {
+    pub what: Part,
+    pub rect: [f32; 4],
+}
+
+/// What a [`Spot`] is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Part {
+    /// The project's name.
+    Project,
+    /// The "Contributor" eyebrow.
+    Eyebrow,
+    Picture,
+    Number,
+    Name,
+    Title,
+    /// "Since" or one of the figures, by its label ("Releases", "Commits").
+    Figure(&'static str),
+    Handle,
+    /// A summit, by the place (or, with no places, the area) it is named
+    /// after, and the changes landed there.
+    Summit(String, u32),
+    /// A release on the stripe, by its index in the world's releases.
+    Release(u16),
+    /// "12 of 160 releases".
+    Releases,
+    /// The heading over the latest changes, and the "+ more" under them.
+    LatestHead,
+    /// One of the latest changes (or other contributions), by its row.
+    Latest(usize),
+    /// The "Shaped" label.
+    Shaped,
+    /// A place they shaped, on the back.
+    Place(String),
+    /// The project's home, on the back.
+    Home,
+    /// The number, on the back.
+    Hallmark,
+}
+
 /// The ink and, optionally, the mask: whatever is painted goes to the ink;
-/// what catches the light goes to the mask too.
+/// what catches the light goes to the mask too. Where each part went is
+/// written down in `spots`, when asked.
 struct Layers<'a, S> {
     ink: &'a mut S,
     mask: Option<&'a mut S>,
+    spots: Option<&'a mut Vec<Spot>>,
     /// Whether to start from a transparent surface, or paint over what is there.
     clear: bool,
 }
@@ -39,6 +85,15 @@ impl<S: Surface> Layers<'_, S> {
         f(self.ink, false);
         if let Some(m) = self.mask.as_deref_mut() {
             f(m, true);
+        }
+    }
+
+    fn spot(&mut self, what: Part, x: f32, y: f32, w: f32, h: f32) {
+        if let Some(s) = self.spots.as_deref_mut() {
+            s.push(Spot {
+                what,
+                rect: [x, y, w, h],
+            });
         }
     }
 
@@ -152,7 +207,15 @@ fn label<S: Surface>(
 }
 
 /// The website's eyebrow: a small bar in the card's colour, then a label.
-fn eyebrow<S: Surface>(l: &mut Layers<'_, S>, text: &str, x: f32, y: f32, align: Align, bar: Rgba) {
+/// Returns where it went (x, y, width, height).
+fn eyebrow<S: Surface>(
+    l: &mut Layers<'_, S>,
+    text: &str,
+    x: f32,
+    y: f32,
+    align: Align,
+    bar: Rgba,
+) -> [f32; 4] {
     let (size, bw, bh, gap) = (12.0, 24.0, 8.0, 12.0);
     l.ink.set_font(Font::mono(500, bump(size, text)));
     let w = l
@@ -165,6 +228,7 @@ fn eyebrow<S: Surface>(l: &mut Layers<'_, S>, text: &str, x: f32, y: f32, align:
     };
     l.foil_rect(left, y - bh - 1.0, bw, bh, bar, 1.0);
     label(l.ink, text, left + bw + gap, y, size, C::MUTED, Align::Left);
+    [left - 6.0, y - 17.0, bw + gap + w + 12.0, 24.0]
 }
 
 /// The colour of a card's title.
@@ -180,20 +244,32 @@ fn title(world: &World, role: Role) -> &str {
 }
 
 /// The front: who, their number, their title, the figures that say most
-/// about them, and their summits.
-pub fn front<S: Surface>(ink: &mut S, mask: Option<&mut S>, c: &Card, env: &Env<'_, S::Image>) {
-    front_over(ink, mask, c, env, true);
+/// about them, and their summits; where each went, into `spots`.
+pub fn front<S: Surface>(
+    ink: &mut S,
+    mask: Option<&mut S>,
+    spots: Option<&mut Vec<Spot>>,
+    c: &Card,
+    env: &Env<'_, S::Image>,
+) {
+    front_over(ink, mask, spots, c, env, true);
 }
 
 /// The front's ink over what the surface already holds, or over nothing.
 pub(crate) fn front_over<S: Surface>(
     ink: &mut S,
     mask: Option<&mut S>,
+    spots: Option<&mut Vec<Spot>>,
     c: &Card,
     env: &Env<'_, S::Image>,
     clear: bool,
 ) {
-    let mut l = Layers { ink, mask, clear };
+    let mut l = Layers {
+        ink,
+        mask,
+        spots,
+        clear,
+    };
     let world = env.world;
     let bar = tint(world, c.role);
     l.begin();
@@ -202,7 +278,10 @@ pub(crate) fn front_over<S: Surface>(
     l.ink.set_font(Font::sans(600, 24.0));
     l.ink
         .fill_text(&world.site.name, M, 90.0, -0.4, C::STRONG, false);
-    eyebrow(&mut l, "Contributor", W - M, 84.0, Align::Right, bar);
+    let pw = l.ink.measure(&world.site.name, -0.4);
+    l.spot(Part::Project, M - 6.0, 64.0, pw + 12.0, 36.0);
+    let [ex, ey, ew, eh] = eyebrow(&mut l, "Contributor", W - M, 84.0, Align::Right, bar);
+    l.spot(Part::Eyebrow, ex, ey, ew, eh);
 
     // the picture sits where a chip would
     let (ax, ay, a) = (M, 168.0, 84.0);
@@ -248,6 +327,7 @@ pub(crate) fn front_over<S: Surface>(
             col,
         );
     });
+    l.spot(Part::Picture, ax - 4.0, ay - 4.0, a + 8.0, a + 8.0);
 
     // the number, pressed into the card, in foil
     l.ink.set_font(Font::mono(400, 34.0));
@@ -268,6 +348,8 @@ pub(crate) fn front_over<S: Surface>(
             !mask,
         );
     });
+    let nw = l.ink.measure(&no, 10.0);
+    l.spot(Part::Number, M - 6.0, 312.0, 82.0 + nw + 14.0, 50.0);
 
     // the name as a heading, the title beneath it
     let max = W - 2.0 * M;
@@ -288,11 +370,21 @@ pub(crate) fn front_over<S: Surface>(
         };
         s.fill_text(&name, M, 432.0, gap_for(&name, tight(size)), col, !mask);
     });
+    let name_w = l.ink.measure(&name, gap_for(&name, tight(size)));
+    l.spot(
+        Part::Name,
+        M - 6.0,
+        432.0 - size * 0.86,
+        name_w + 12.0,
+        size * 1.08,
+    );
     let role = title(world, c.role);
     l.ink.set_font(Font::sans(400, bump(22.0, role)));
     let role = clip(l.ink, role, max, 0.0);
     l.ink
         .fill_text(&role, M, 470.0, 0.0, bar.alpha(0.92), false);
+    let role_w = l.ink.measure(&role, 0.0);
+    l.spot(Part::Title, M - 6.0, 448.0, role_w + 12.0, 30.0);
 
     // the figures: a hairline, figures in mono, small labels under them
     l.ink.fill_rect(M, 508.0, W - 2.0 * M, 1.0, C::BORDER);
@@ -305,7 +397,7 @@ pub(crate) fn front_over<S: Surface>(
         None => date_mm_yy(c.since),
     };
     let releases = u32::try_from(c.releases.len()).unwrap_or(u32::MAX);
-    let figures: Vec<(String, &str, f32)> = [
+    let figures: Vec<(String, &'static str, f32)> = [
         (releases, "Releases"),
         (c.commits, "Commits"),
         (c.reviews, "Reviews"),
@@ -325,6 +417,7 @@ pub(crate) fn front_over<S: Surface>(
         l.ink.fill_text(&value, at, 550.0, 0.0, C::FG, false);
         l.ink.set_font(Font::sans(400, 13.0));
         l.ink.fill_text(what, at, 576.0, 0.0, C::SUBTLE, false);
+        l.spot(Part::Figure(what), at - 8.0, 528.0, w.max(min) + 16.0, 56.0);
         at += w.max(min) + 48.0;
     }
     let handle = if c.github {
@@ -334,7 +427,7 @@ pub(crate) fn front_over<S: Surface>(
     };
     l.ink.set_font(Font::mono(500, 17.0));
     let handle = clip(l.ink, &handle, (W - M - at - 12.0).clamp(80.0, 300.0), 0.0);
-    track(
+    let hw = track(
         l.ink,
         &handle,
         W - M,
@@ -345,7 +438,7 @@ pub(crate) fn front_over<S: Surface>(
         false,
     );
     l.ink.set_font(Font::sans(400, 13.0));
-    track(
+    let lw = track(
         l.ink,
         if c.github { "GitHub" } else { "Commit author" },
         W - M,
@@ -355,6 +448,8 @@ pub(crate) fn front_over<S: Surface>(
         C::SUBTLE,
         false,
     );
+    let hw = hw.max(lw);
+    l.spot(Part::Handle, W - M - hw - 8.0, 528.0, hw + 16.0, 56.0);
 
     summits(&mut l, env.peaks, bar);
     l.end();
@@ -417,8 +512,23 @@ fn summits<S: Surface>(l: &mut Layers<'_, S>, peaks: &[Peak], bar: Rgba) {
         let triangle = [[px, py - 5.5], [px + 5.2, py + 3.5], [px - 5.2, py + 3.5]];
         l.each(|s, mask| s.fill_poly(&triangle, if mask { Rgba::mask(1.0, 0.8) } else { bar }));
         used.push(tri);
-        let Some((sx, sy, b)) = spot else { continue };
+        let Some((sx, sy, b)) = spot else {
+            l.spot(
+                Part::Summit(name.clone(), p.n),
+                px - 12.0,
+                py - 12.0,
+                24.0,
+                22.0,
+            );
+            continue;
+        };
         used.push(b);
+        let (x0, y0) = (b.x.min(tri.x) - 4.0, b.y.min(tri.y) - 4.0);
+        let (x1, y1) = (
+            (b.x + b.w).max(tri.x + tri.w) + 4.0,
+            (b.y + b.h).max(tri.y + tri.h) + 4.0,
+        );
+        l.spot(Part::Summit(name.clone(), p.n), x0, y0, x1 - x0, y1 - y0);
         l.ink.set_font(Font::mono(500, bump(12.0, name)));
         l.ink.fill_text(
             &shown,
@@ -435,20 +545,33 @@ fn summits<S: Surface>(l: &mut Layers<'_, S>, peaks: &[Peak], bar: Rgba) {
 }
 
 /// The back: a bar for every release (theirs solid, their first in their
-/// colour), their latest changes, the places they shaped, the hallmark.
-pub fn back<S: Surface>(ink: &mut S, mask: Option<&mut S>, c: &Card, env: &Env<'_, S::Image>) {
-    back_over(ink, mask, c, env, true);
+/// colour), their latest changes, the places they shaped, the hallmark;
+/// where each went, into `spots`.
+pub fn back<S: Surface>(
+    ink: &mut S,
+    mask: Option<&mut S>,
+    spots: Option<&mut Vec<Spot>>,
+    c: &Card,
+    env: &Env<'_, S::Image>,
+) {
+    back_over(ink, mask, spots, c, env, true);
 }
 
 /// The back's ink over what the surface already holds, or over nothing.
 pub(crate) fn back_over<S: Surface>(
     ink: &mut S,
     mask: Option<&mut S>,
+    spots: Option<&mut Vec<Spot>>,
     c: &Card,
     env: &Env<'_, S::Image>,
     clear: bool,
 ) {
-    let mut l = Layers { ink, mask, clear };
+    let mut l = Layers {
+        ink,
+        mask,
+        spots,
+        clear,
+    };
     let world = env.world;
     let bar = tint(world, c.role);
     l.begin();
@@ -467,6 +590,7 @@ pub(crate) fn back_over<S: Surface>(
         for i in 0..rels.len() {
             let bx = M + i as f32 * step + (step - bw) / 2.0;
             let ix = u16::try_from(i).unwrap_or(u16::MAX);
+            l.spot(Part::Release(ix), M + i as f32 * step, sy, step, sh);
             while mine.next_if(|&&r| r < ix).is_some() {}
             if mine.peek().is_some_and(|&&r| r == ix) {
                 let col = if Some(ix) == first { bar } else { C::BAR };
@@ -485,15 +609,12 @@ pub(crate) fn back_over<S: Surface>(
         }
         if let (Some(a), Some(z)) = (rels.first(), rels.last()) {
             l.ink.set_font(Font::mono(400, 12.0));
-            l.ink.fill_text(
-                &format!("{} · {}", a.tag, year(a.at)),
-                M,
-                sy + sh + 28.0,
-                0.0,
-                C::SUBTLE,
-                false,
-            );
-            track(
+            let first_tag = format!("{} · {}", a.tag, year(a.at));
+            l.ink
+                .fill_text(&first_tag, M, sy + sh + 28.0, 0.0, C::SUBTLE, false);
+            let fw = l.ink.measure(&first_tag, 0.0);
+            l.spot(Part::Release(0), M - 6.0, sy + sh + 12.0, fw + 12.0, 22.0);
+            let zw = track(
                 l.ink,
                 &format!("{} · {}", z.tag, year(z.at)),
                 W - M,
@@ -503,8 +624,16 @@ pub(crate) fn back_over<S: Surface>(
                 C::SUBTLE,
                 false,
             );
+            let last = u16::try_from(rels.len() - 1).unwrap_or(u16::MAX);
+            l.spot(
+                Part::Release(last),
+                W - M - zw - 6.0,
+                sy + sh + 12.0,
+                zw + 12.0,
+                22.0,
+            );
             let of = format!("{} of {} releases", c.releases.len(), rels.len());
-            label(
+            let ow = label(
                 l.ink,
                 &of,
                 W / 2.0,
@@ -513,13 +642,20 @@ pub(crate) fn back_over<S: Surface>(
                 C::MUTED,
                 Align::Center,
             );
+            l.spot(
+                Part::Releases,
+                W / 2.0 - ow / 2.0 - 8.0,
+                sy + sh + 12.0,
+                ow + 16.0,
+                22.0,
+            );
         }
     }
 
     // their latest changes; or, for someone whose contributions are not
     // code, their latest reviews, issues and discussions
     let code = !c.latest.is_empty();
-    eyebrow(
+    let [ex, ey, ew, eh] = eyebrow(
         &mut l,
         if code {
             "Latest changes"
@@ -531,6 +667,7 @@ pub(crate) fn back_over<S: Surface>(
         Align::Left,
         bar,
     );
+    l.spot(Part::LatestHead, ex, ey, ew, eh);
     let rows: Vec<(String, String, String)> = if code {
         c.latest
             .iter()
@@ -564,6 +701,7 @@ pub(crate) fn back_over<S: Surface>(
     let (y0, step, col) = (284.0, 44.0, 120.0);
     for (i, (v, scope, subject)) in rows.iter().enumerate() {
         let y = y0 + i as f32 * step;
+        l.spot(Part::Latest(i), M - 8.0, y - 22.0, W - 2.0 * M + 16.0, 32.0);
         l.ink.set_font(Font::mono(400, 14.0));
         l.ink.fill_text(v, M, y, 0.0, C::SUBTLE, false);
         let (mut x, mut room) = (M + col, W - 2.0 * M - col);
@@ -587,19 +725,17 @@ pub(crate) fn back_over<S: Surface>(
     let more = total.saturating_sub(u32::try_from(rows.len()).unwrap_or(0));
     if more > 0 {
         l.ink.set_font(Font::mono(400, 14.0));
-        l.ink.fill_text(
-            &format!("+ {} more", thousands(more)),
-            M + col,
-            y0 + rows.len() as f32 * step - 6.0,
-            0.0,
-            C::SUBTLE,
-            false,
-        );
+        let text = format!("+ {} more", thousands(more));
+        let y = y0 + rows.len() as f32 * step - 6.0;
+        l.ink.fill_text(&text, M + col, y, 0.0, C::SUBTLE, false);
+        let mw = l.ink.measure(&text, 0.0);
+        l.spot(Part::LatestHead, M + col - 6.0, y - 17.0, mw + 12.0, 24.0);
     }
 
     // the places they shaped, as chips
     if !c.places.is_empty() {
-        label(l.ink, "Shaped", M, 512.0, 11.0, C::SUBTLE, Align::Left);
+        let sw = label(l.ink, "Shaped", M, 512.0, 11.0, C::SUBTLE, Align::Left);
+        l.spot(Part::Shaped, M - 6.0, 496.0, sw + 12.0, 22.0);
         l.ink.set_font(Font::mono(400, 14.0));
         let mut x = M + col;
         for (name, _) in &c.places {
@@ -611,6 +747,7 @@ pub(crate) fn back_over<S: Surface>(
             l.ink
                 .stroke_rrect(x + 0.5, 490.5, w - 1.0, 31.0, 5.0, 1.0, C::BORDER);
             l.ink.fill_text(name, x + 11.0, 511.0, 0.0, C::FG, false);
+            l.spot(Part::Place(name.clone()), x - 2.0, 488.0, w + 4.0, 36.0);
             x += w + 8.0;
         }
     }
@@ -624,10 +761,13 @@ pub(crate) fn back_over<S: Surface>(
         .trim_start_matches("https://")
         .trim_start_matches("http://");
     l.ink.fill_text(home, M, 584.0, 0.0, C::SUBTLE, false);
+    let hw = l.ink.measure(home, 0.0);
+    l.spot(Part::Home, M - 6.0, 566.0, hw + 12.0, 26.0);
     let no = format!("No. {:04}", c.no);
     l.ink.set_font(Font::mono(600, 14.0));
     let nw = track(l.ink, &no, W - M, 584.0, 0.0, Align::Right, C::FG, false);
     l.foil_rect(W - M - nw - 44.0, 575.0, 30.0, 8.0, C::BAR, 1.0);
+    l.spot(Part::Hallmark, W - M - nw - 50.0, 566.0, nw + 58.0, 26.0);
     l.end();
 }
 
@@ -715,6 +855,7 @@ mod tests {
         let line = Line {
             shipped: Shipped::Next,
             scope: "bindings/go".into(),
+            place: "go".into(),
             kind: "docs".into(),
             subject: "a subject long enough to need cutting short because it runs on and on and on past the edge".into(),
             pr: Some(1),
@@ -768,13 +909,73 @@ mod tests {
             };
             for side in [front::<Tape>, back::<Tape>] {
                 let (mut ink, mut mask) = (Tape::default(), Tape::default());
-                side(&mut ink, Some(&mut mask), &c, &env);
+                let mut spots = Vec::new();
+                side(&mut ink, Some(&mut mask), Some(&mut spots), &c, &env);
                 assert!(!ink.texts.is_empty() && ink.rects > 0 && mask.rects > 0);
                 for (t, x, _, w) in &ink.texts {
                     assert!(*x >= 0.0 && x + w <= W + 0.5, "{t:?} at {x} is {w} wide");
                 }
+                // every part the reader can point at lies on the card
+                assert!(spots.len() > 5);
+                for s in &spots {
+                    let [x, y, w, h] = s.rect;
+                    assert!(w > 0.0 && h > 0.0, "{s:?}");
+                    assert!(x > -12.0 && y > -12.0, "{s:?}");
+                    assert!(x + w < W + 12.0 && y + h < H + 12.0, "{s:?}");
+                }
             }
         }
+    }
+
+    #[test]
+    fn the_parts_are_written_down_where_they_are_painted() {
+        let world = world();
+        let c = card("Xuanwo");
+        let terrain =
+            cards_geom::Terrain::new("someone", &[("core", 235), ("s3", 72), ("python", 57)]);
+        let env = Env {
+            world: &world,
+            peaks: &terrain.peaks,
+            face: None,
+        };
+        let mut spots = Vec::new();
+        front(&mut Tape::default(), None, Some(&mut spots), &c, &env);
+        let has = |p: &Part| spots.iter().any(|s| &s.what == p);
+        for p in [
+            Part::Project,
+            Part::Picture,
+            Part::Number,
+            Part::Name,
+            Part::Title,
+            Part::Handle,
+            Part::Figure("Since"),
+            Part::Figure("Releases"),
+            Part::Summit("core".into(), 235),
+        ] {
+            assert!(has(&p), "{p:?} in {spots:?}");
+        }
+        // the name sits above its title, the picture above the number
+        let at = |p: &Part| spots.iter().find(|s| &s.what == p).map(|s| s.rect);
+        let (name, title) = (
+            at(&Part::Name).unwrap_or_default(),
+            at(&Part::Title).unwrap_or_default(),
+        );
+        assert!(name[1] < title[1]);
+
+        let mut back_spots = Vec::new();
+        back(&mut Tape::default(), None, Some(&mut back_spots), &c, &env);
+        let releases = back_spots
+            .iter()
+            .filter(|s| matches!(s.what, Part::Release(_)))
+            .count();
+        // one per release on the stripe, and the first and the latest by name
+        assert_eq!(releases, world.releases.len() + 2);
+        assert!(
+            back_spots
+                .iter()
+                .any(|s| s.what == Part::Place("s3".into()))
+        );
+        assert!(back_spots.iter().any(|s| s.what == Part::Latest(3)));
     }
 
     #[test]

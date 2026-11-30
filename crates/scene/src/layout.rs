@@ -65,8 +65,15 @@ pub const ARMS: f32 = 4.0;
 /// How hard the arms pull the crowd towards them (below 1, so the order of
 /// cards around the galaxy never changes and none land on each other).
 pub const ARM_PULL: f32 = 0.72;
-/// How fast the whole pattern turns, radians per second.
-pub const PATTERN_SPEED: f32 = 0.018;
+/// How fast the whole pattern turns, radians per second: a turn in about
+/// two and a half minutes, so the galaxy is plainly alive.
+pub const PATTERN_SPEED: f32 = 0.04;
+/// How much faster than the pattern the dust orbits towards the heart: a
+/// mote at radius `r` turns at `PATTERN_SPEED + DUST_FLOW / (r + 2)`, so it
+/// streams through the arms as gas does through a density wave.
+pub const DUST_FLOW: f32 = 0.6;
+/// How far a card in the galaxy rises and falls as it orbits.
+const BOB: f32 = 0.12;
 
 /// The angle the arms pass through at radius `r`: a logarithmic spiral.
 pub fn arm_phase(r: f32) -> f32 {
@@ -189,7 +196,9 @@ impl Layout {
                     let th = th0 - ARM_PULL * (ARMS * (th0 - arm_phase(r))).sin() / ARMS
                         + PATTERN_SPEED * t;
                     let warp = 0.6 * (r / big_r).powi(2) * (th * 2.0 + 0.4).sin();
-                    let y = (c.seed - 0.5) * galaxy_thickness(r) + warp;
+                    // each rides its orbit with a slow swell of its own
+                    let bob = BOB * (t * (0.45 + 0.5 * c.seed) + c.seed * TAU).sin();
+                    let y = (c.seed - 0.5) * galaxy_thickness(r) + warp + bob;
                     out.push(Placement {
                         pos: Vec3::new(r * th.cos(), y, r * th.sin()),
                         rot: Quat::IDENTITY,

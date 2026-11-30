@@ -13,6 +13,13 @@ impl Ray {
     /// Where the ray meets a card's plane, in the card's own units (x right,
     /// y up, from its centre; a card spans ±0.5 × ±0.3155), and how far.
     pub fn hit_card(&self, pos: Vec3, rot: Quat, scale: f32) -> Option<(f32, [f32; 2])> {
+        let (t, p) = self.hit_plane(pos, rot, scale)?;
+        (p[0].abs() <= 0.5 && p[1].abs() <= CARD_ASPECT / 2.0).then_some((t, p))
+    }
+
+    /// Where the ray meets a card's plane, in the card's own units, on the
+    /// card or off it.
+    pub fn hit_plane(&self, pos: Vec3, rot: Quat, scale: f32) -> Option<(f32, [f32; 2])> {
         let inv = rot.conjugate();
         let o = inv * (self.origin - pos) / scale;
         let d = inv * self.dir / scale;
@@ -24,7 +31,7 @@ impl Ray {
             return None;
         }
         let p = o + d * t;
-        (p.x.abs() <= 0.5 && p.y.abs() <= CARD_ASPECT / 2.0).then_some((t, [p.x, p.y]))
+        Some((t, [p.x, p.y]))
     }
 }
 

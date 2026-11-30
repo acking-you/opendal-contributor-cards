@@ -105,9 +105,17 @@ uniform sampler2D u_mask;
 uniform sampler2D u_maskBack;
 uniform float u_unfold;
 uniform float u_inkReady;
+// where the light catches the face showing (card units), how strongly, and
+// which face shows (0 the front, 1 the back)
+uniform vec4 u_glare;
+// the part under the pointer (x, y, width, height), how lit, on which face
+uniform vec4 u_spot;
+uniform vec2 u_spotOn;
 #else
 uniform mediump sampler2DArray u_near;
 uniform float u_coreLight;
+// where the mouse meets the world, and how strongly it is felt
+uniform vec4 u_cursor;
 flat in vec2 v_lod;
 #endif
 out vec4 o_color;
@@ -290,6 +298,7 @@ void main() {
   float hover = v_state.x;
   float matched = v_state.y;
   float dim = v_state.z;
+  float near = v_state.w;
   vec3 col;
   float ndv = clamp(dot(N, V), 0.0, 1.0);
   if (v_face > 1.5) {
@@ -298,7 +307,7 @@ void main() {
     vec3 R = reflect(-L, N);
     float spec = pow(max(dot(R, V), 0.0), 18.0);
     col = hex(36.0, 44.0, 53.0) * (0.25 + 0.75 * max(dot(N, L), 0.0)) + vec3(0.8, 0.85, 1.0) * spec * 0.7;
-    col += role * (0.15 + fres * 0.5 + hover * 1.2 + matched * 0.8);
+    col += role * (0.15 + fres * 0.5 + hover * 1.2 + matched * 0.8 + near * 1.1);
   } else {
     bool front = v_face < 0.5;
     vec2 huv = front ? v_uv : vec2(1.0 - v_uv.x, v_uv.y);
@@ -308,7 +317,10 @@ void main() {
     vec4 ink;
     float foil = 0.0;
     float glow = 0.0;
+    // how much of the pointer's light falls on this face
+    float glare = 0.0;
 #ifdef HERO
+    glare = u_glare.z * (front ? 1.0 - u_glare.w : u_glare.w);
     lines *= 1.0 - clamp(u_unfold * 1.6, 0.0, 1.0);
     if (u_inkReady > 0.5) {
       ink = front ? texture(u_ink, v_uv) : texture(u_inkBack, v_uv);
@@ -347,9 +359,13 @@ void main() {
     if (foil > 0.001) {
       // thin-film interference: the colour shifts with the angle of view
       float film = 1.8 * ndv + 0.9 * (v_uv.x * 0.8 + v_uv.y * 0.45) + 0.12 * sin(u_time * 0.6);
+#ifdef HERO
+      // and with where the pointer holds the light
+      film += glare * ((u_glare.x / 1000.0 - 0.5) * 1.7 + (u_glare.y / 631.0 - 0.5) * 0.9);
+#endif
       vec3 irid = 0.5 + 0.5 * cos(6.2831 * (film + vec3(0.0, 0.33, 0.67)));
       float spec = pow(max(dot(reflect(-L, N), V), 0.0), 10.0);
-      float sheen = 0.45 + 3.2 * band + 1.4 * spec;
+      float sheen = 0.45 + 3.2 * band + 1.4 * spec + 0.9 * glare;
       col = mix(col, srgb(irid) * sheen * 0.9 + inkLin * 0.3, clamp(foil, 0.0, 1.0) * 0.85);
       vec2 cell = floor(v_uv * vec2(420.0, 265.0));
       float s = hash12(cell);
@@ -357,10 +373,40 @@ void main() {
       col += vec3(1.0, 0.97, 0.92) * twinkle * foil * (1.2 + 6.0 * band);
     }
     col += inkLin * glow * 0.25;
+#ifdef HERO
+    if (glare > 0.001) {
+      // the light itself, soft and warm where the pointer is, and a faint
+      // rainbow laminate around it that slides as the pointer does
+      vec2 dg = (p - u_glare.xy) / 1000.0;
+      float r2 = dot(dg, dg);
+      col += vec3(1.0, 0.97, 0.92) * exp(-r2 / 0.016) * 0.17 * glare;
+      float bands = (p.x * 0.8 + p.y * 0.55) / 1000.0 + u_glare.x / 1000.0 * 1.4 - u_glare.y / 631.0 * 0.6;
+      vec3 holo = 0.5 + 0.5 * cos(6.2831 * (bands * 2.2 + vec3(0.0, 0.33, 0.67)));
+      col += srgb(holo) * exp(-r2 / 0.09) * 0.05 * glare;
+    }
+    float lit = u_spotOn.x * (front ? 1.0 - u_spotOn.y : u_spotOn.y);
+    if (lit > 0.001) {
+      // the part under the pointer, ringed in the card's colour
+      vec2 c = u_spot.xy + u_spot.zw * 0.5;
+      float d = sdRoundRect(p - c, u_spot.zw * 0.5 + 4.0, 9.0);
+      float w = max(fwidth(d), 0.6);
+      float ring = 1.0 - smoothstep(0.0, 1.6 * w + 1.0, abs(d));
+      float inside = 1.0 - smoothstep(-w, w, d);
+      float pulse = 0.82 + 0.18 * sin(u_time * 5.0);
+      col += (role * 1.6 + vec3(0.12)) * ring * pulse * lit;
+      col += (role * 0.35 + vec3(0.03)) * inside * lit;
+    }
+#endif
 #ifndef HERO
     // the galaxy's heart lights the cards nearest it
     float toCore = length(v_world - vec3(0.0, 0.4, 0.0));
     col += vec3(1.0, 0.78, 0.55) * exp(-toCore / 3.5) * u_coreLight * (0.35 + 0.65 * ndv);
+    // and the mouse carries a cool light of its own
+    if (u_cursor.w > 0.001) {
+      vec3 dc = v_world - u_cursor.xyz;
+      float cl = u_cursor.w * exp(-dot(dc, dc) / 40.0);
+      col += vec3(0.5, 0.66, 1.0) * cl * (0.25 + 0.5 * ndv) * 0.6;
+    }
 #endif
     // the edge glows in the colour of their title, a little more the more
     // they did; much more under the pointer or when the search finds them
@@ -371,10 +417,10 @@ void main() {
 #ifdef HERO
     col += role * rim * (0.02 + 0.1 * weight);
 #else
-    col += role * rim * (0.05 + 0.45 * weight * weight + hover * 2.6 + matched * 1.6 * pulse);
+    col += role * rim * (0.05 + 0.45 * weight * weight + hover * 2.6 + matched * 1.6 * pulse + near * 1.6);
 #endif
   }
-  col *= 1.0 + 0.22 * hover;
+  col *= 1.0 + 0.22 * hover + 0.18 * near;
   float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
   col = mix(col, vec3(lum * 0.16), clamp(dim, 0.0, 1.0));
   float dist = distance(u_eye, v_world);
@@ -654,7 +700,79 @@ uniform mat4 u_invViewProj;
 uniform float u_floor;
 uniform float u_time;
 uniform float u_recede;
+// the mouse on the world, the shockwaves and their shape, the view's axes
+uniform vec4 u_cursor;
+uniform vec4 u_ripples[4];
+uniform vec3 u_rippleShape;
+uniform vec3 u_right;
+uniform vec3 u_up;
+uniform vec3 u_fwd;
+// a shooting star the reader launched from the sky: where they pressed
+// (xyz, from the eye) and how long ago (w, seconds; below zero for none)
+uniform vec4 u_wish;
 out vec4 o_color;
+
+// a shockwave's height at a distance from where it started: a crest
+// running outwards and dying away; `sharp` narrows the crest, not its fade
+float crest(float d, float age, float sharp) {
+  if (age < 0.0) return 0.0;
+  float x = (d - u_rippleShape.x * age) / u_rippleShape.y;
+  return exp(-x * x * sharp) * exp(-age * u_rippleShape.z);
+}
+
+float wave(float d, float age) {
+  return crest(d, age, 1.0);
+}
+
+// one shooting star, `local` seconds into its `life`: its head runs from
+// `a` along `dir`, a tail of light behind it
+vec3 streak(vec3 rd, vec3 a, vec3 dir, float local, float life) {
+  if (local < 0.0 || local > life) return vec3(0.0);
+  vec3 nrm = cross(a, dir);
+  float head = local / life * 0.5;
+  float along = dot(rd - a, dir);
+  float across = dot(rd, nrm);
+  float seg = smoothstep(head - 0.18, head, along) * (1.0 - smoothstep(head, head + 0.003, along));
+  float line = exp(-pow(across / 0.0014, 2.0));
+  float shown = smoothstep(0.0, 0.12, local) * (1.0 - smoothstep(life * 0.55, life, local));
+  return vec3(0.82, 0.9, 1.0) * line * seg * shown * 2.4 * step(0.0, dot(rd, a));
+}
+
+// now and then a shooting star crosses the upper part of the view, and one
+// falls from wherever the sky is pressed
+vec3 meteors(vec3 rd) {
+  vec3 acc = vec3(0.0);
+  for (int i = 0; i < 3; i++) {
+    float fi = float(i);
+    float period = 6.5 + 3.5 * fi;
+    float t = u_time + fi * 4.3;
+    float k = floor(t / period);
+    float local = t - k * period;
+    float life = 1.2;
+    if (local > life) continue;
+    float s1 = hash12(vec2(k, fi * 7.1 + 0.3));
+    float s2 = hash12(vec2(fi * 3.3 + 0.7, k + 1.7));
+    float s3 = hash12(vec2(k * 1.3 + 2.0, fi + 0.5));
+    vec3 a = normalize(u_fwd + u_right * (s1 * 1.7 - 0.85) + u_up * (0.22 + 0.36 * s2));
+    float ang = -0.35 - 0.5 * s3;
+    vec3 dir = u_right * cos(ang) * (s1 > 0.5 ? -1.0 : 1.0) + u_up * sin(ang);
+    dir = normalize(dir - a * dot(dir, a));
+    acc += streak(rd, a, dir, local, life);
+  }
+  if (u_wish.w >= 0.0) {
+    vec3 a = normalize(u_wish.xyz);
+    // it falls away from the middle of the view, down and outwards
+    float side = dot(a, u_right) >= 0.0 ? 1.0 : -1.0;
+    vec3 dir = normalize(u_right * side * 0.8 - u_up * 0.6);
+    dir = normalize(dir - a * dot(dir, a));
+    // (1.6 s: the director's WISH_LIFE)
+    acc += streak(rd, a, dir, u_wish.w, 1.6) * 1.5;
+    // and the sky flashes where it was pressed
+    float d = length(rd - a);
+    acc += vec3(0.7, 0.82, 1.0) * exp(-d * d / 0.00012) * exp(-u_wish.w * 5.0) * 3.0;
+  }
+  return acc;
+}
 
 float noise3(vec3 p) {
   vec3 i = floor(p);
@@ -715,7 +833,25 @@ void main() {
     vec3 accent = hex(83.0, 132.0, 255.0);
     col += accent * (minor * 0.05 + major * 0.16) * fade * (0.55 + 0.9 * pool) * (1.0 - 0.6 * u_recede);
     col += accent * pool * fade * 0.025;
+    // the mouse's light falls on the floor straight below it
+    if (u_cursor.w > 0.001) {
+      vec2 dc = hit.xz - u_cursor.xz;
+      float cg = u_cursor.w * exp(-dot(dc, dc) / 90.0);
+      col += accent * cg * fade * (0.05 + minor * 0.35 + major * 0.7);
+    }
+    // and the shockwaves run across it: a swell that lights the grid, led
+    // by a thin hot edge that blooms
+    for (int k = 0; k < 4; k++) {
+      vec4 rp = u_ripples[k];
+      float d = length(hit.xz - rp.xz);
+      float wv = wave(d, rp.w);
+      float edge = crest(d - 0.35 * u_rippleShape.y, rp.w, 6.0);
+      float reach = smoothstep(0.0, 0.08, -rd.y) * exp(-t * 0.008);
+      col += accent * wv * reach * (0.3 + minor * 0.9 + major * 1.6);
+      col += vec3(0.75, 0.85, 1.0) * edge * reach * 1.1;
+    }
   }
+  col += meteors(rd) * (1.0 - 0.7 * u_recede);
   o_color = vec4(col, 1.0);
 }
 "#;
@@ -727,6 +863,8 @@ uniform mat4 u_viewProj;
 uniform vec3 u_eye;
 uniform float u_time;
 uniform float u_px;
+// the direction of the mouse from the eye, and how strongly it is there
+uniform vec4 u_cursorDir;
 out float v_bright;
 out vec3 v_tint;
 void main() {
@@ -734,8 +872,10 @@ void main() {
   vec4 c = u_viewProj * vec4(p, 1.0);
   gl_Position = vec4(c.xy, c.w * 0.99999, c.w);
   float tw = 0.6 + 0.4 * sin(u_time * (0.7 + a_seed.x * 2.5) + a_seed.y * 50.0);
-  gl_PointSize = max(1.0, a_star.w * u_px * (0.8 + 0.2 * tw));
-  v_bright = tw * (0.35 + 0.65 * a_seed.y);
+  // the stars by the mouse flare up
+  float by = u_cursorDir.w * smoothstep(0.99, 1.0, dot(normalize(a_star.xyz), u_cursorDir.xyz));
+  gl_PointSize = max(1.0, a_star.w * u_px * (0.8 + 0.2 * tw) * (1.0 + 1.6 * by));
+  v_bright = tw * (0.35 + 0.65 * a_seed.y) * (1.0 + 3.0 * by);
   v_tint = mix(vec3(0.75, 0.85, 1.0), vec3(1.0, 0.92, 0.85), a_seed.x);
 }
 "#;
@@ -774,7 +914,8 @@ void main() {
   v_q = q;
   vec3 c = i_pos.xyz;
   vec3 back = normalize(c - u_eye);
-  float size = i_pos.w * (1.05 + 0.5 * i_color.a);
+  float near = i_state.w;
+  float size = i_pos.w * (1.05 + 0.5 * i_color.a) * (1.0 + 0.3 * near);
   vec3 p = c + back * 0.08 + (u_right * q.x * 1.25 + u_up * q.y) * size;
   gl_Position = u_viewProj * vec4(p, 1.0);
   if (i_pos.w <= 0.0) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
@@ -782,7 +923,7 @@ void main() {
   float hover = i_state.x;
   float matched = i_state.y;
   float dim = i_state.z;
-  v_a = u_strength * (0.25 + 0.95 * i_color.a * i_color.a + 1.2 * hover + 1.4 * matched) * (1.0 - 0.9 * dim);
+  v_a = u_strength * (0.25 + 0.95 * i_color.a * i_color.a + 1.2 * hover + 1.4 * matched + 1.5 * near) * (1.0 - 0.9 * dim);
 }
 "#;
 
@@ -812,36 +953,74 @@ uniform float u_alpha;
 uniform float u_pxScale;
 uniform float u_arms;
 uniform float u_speed;
+// how much faster than the arms the dust turns, towards the heart
+uniform float u_flow;
+uniform vec4 u_cursor;
+uniform vec4 u_ripples[4];
+uniform vec3 u_rippleShape;
 out vec3 v_color;
 out float v_alpha;
 
 float armPhase(float r) { return 2.4 * log(1.0 + r / 4.0); }
 
+float wave(float d, float age) {
+  if (age < 0.0) return 0.0;
+  float x = (d - u_rippleShape.x * age) / u_rippleShape.y;
+  return exp(-x * x) * exp(-age * u_rippleShape.z);
+}
+
 void main() {
   float r = u_radius * 1.16 * sqrt(a_dust.x) * mix(0.03, 1.0, u_spread);
   float th0 = a_dust.y * 6.2831853;
-  float phase = u_arms * (th0 - armPhase(r));
+  // each mote orbits faster than the arms, the more so nearer the heart:
+  // it streams through them while they keep their shape
+  float thp = th0 + u_flow / (r + 2.0) * u_time;
+  float phase = u_arms * (thp - armPhase(r));
   // the dust gathers harder than the cards: crisp arms, dark lanes between
-  float th = th0 - 0.9 * sin(phase) / u_arms + u_speed * u_time + (a_seed.x - 0.5) * 0.05;
+  float th = thp - 0.9 * sin(phase) / u_arms + u_speed * u_time + (a_seed.x - 0.5) * 0.05;
   float arm = pow(0.5 + 0.5 * cos(phase), 3.0);
   float thick = 0.3 + 2.4 * exp(-r / 4.0);
   float y = (a_dust.z - 0.5) * thick * 1.5 + 0.6 * pow(r / u_radius, 2.0) * sin(th * 2.0 + 0.4);
   vec3 p = vec3(r * cos(th), y, r * sin(th));
+  // the mouse stirs a whirlpool into the disk
+  float stir = 0.0;
+  if (u_cursor.w > 0.001) {
+    vec2 rel = p.xz - u_cursor.xz;
+    float reach = 5.0 + 0.1 * u_radius;
+    stir = u_cursor.w * exp(-dot(rel, rel) / (reach * reach));
+    float a = 1.7 * stir * (0.85 + 0.3 * a_seed.x);
+    float ca = cos(a);
+    float sa = sin(a);
+    rel = vec2(ca * rel.x - sa * rel.y, sa * rel.x + ca * rel.y) * (1.0 - 0.35 * stir);
+    p.xz = u_cursor.xz + rel;
+    p.y += stir * (0.5 + 1.4 * a_seed.y);
+  }
+  // the shockwaves lift what they pass
+  float crest = 0.0;
+  for (int k = 0; k < 4; k++) {
+    vec4 rp = u_ripples[k];
+    float wv = wave(length(p.xz - rp.xz), rp.w);
+    crest += wv;
+    p.y += 1.3 * wv * (0.6 + 0.8 * a_seed.x);
+  }
   vec4 clip = u_viewProj * vec4(p, 1.0);
   gl_Position = clip;
   float core = exp(-r / 3.2);
   float knot = step(0.985, a_seed.y) * arm;
   float size = 0.09 + 0.22 * pow(a_seed.x, 6.0) + knot * 0.25 + core * 0.12;
-  gl_PointSize = clamp(size * u_pxScale / max(clip.w, 0.1), 1.0, 14.0);
+  size *= 1.0 + 0.7 * stir + 0.6 * crest;
+  gl_PointSize = clamp(size * u_pxScale / max(clip.w, 0.1), 1.0, 16.0);
   vec3 blue = vec3(0.32, 0.5, 1.0);
   vec3 violet = vec3(0.55, 0.38, 1.0);
   vec3 cyan = vec3(0.35, 0.85, 1.0);
   vec3 c = mix(blue, mix(violet, cyan, step(0.6, a_seed.y)), fract(a_seed.y * 7.13));
   c = mix(c, vec3(1.0, 0.82, 0.6), core);
   c = mix(c, vec3(1.0, 0.42, 0.75), knot);
+  c = mix(c, vec3(0.75, 0.9, 1.0), clamp(stir * 0.8 + crest * 0.6, 0.0, 0.8));
   float edge = 1.0 - smoothstep(0.75, 1.0, r / (u_radius * 1.16));
   v_color = c;
-  v_alpha = u_alpha * edge * (0.06 + 0.5 * arm + 1.2 * core + 2.5 * knot) * (0.6 + 0.8 * a_seed.x);
+  v_alpha = u_alpha * edge * (0.06 + 0.5 * arm + 1.2 * core + 2.5 * knot) * (0.6 + 0.8 * a_seed.x)
+    * (1.0 + 2.2 * stir + 2.5 * crest);
 }
 "#;
 
@@ -883,8 +1062,42 @@ void main() {
   float warm = exp(-d2 * 9.0) * 0.55;
   float haze = exp(-d2 * 2.6) * 0.12;
   vec3 c = vec3(1.0, 0.9, 0.78) * hot + vec3(1.0, 0.74, 0.5) * warm + vec3(0.45, 0.5, 1.0) * haze;
-  c *= 0.92 + 0.08 * sin(u_time * 0.9);
+  // a two-armed swirl turning in the glow, and a slow breath
+  float ang = atan(v_q.y, v_q.x);
+  float rr = length(v_q);
+  float swirl = 0.5 + 0.5 * cos(2.0 * ang + 9.0 * log(rr + 0.04) - u_time * 1.6);
+  c *= 1.0 + 0.5 * swirl * exp(-d2 * 7.0) * (1.0 - exp(-d2 * 150.0));
+  c *= 0.9 + 0.1 * sin(u_time * 0.9);
   o_color = vec4(c * u_alpha, 1.0);
+}
+"#;
+
+/// Sparks shed by the mouse over the galaxy.
+pub const SPARK_VS: &str = r#"
+layout(location = 0) in vec4 a_spark;
+layout(location = 1) in float a_seed;
+uniform mat4 u_viewProj;
+uniform float u_pxScale;
+out float v_life;
+out vec3 v_color;
+void main() {
+  vec4 clip = u_viewProj * vec4(a_spark.xyz, 1.0);
+  gl_Position = clip;
+  float life = a_spark.w;
+  gl_PointSize = clamp((0.1 + 0.26 * a_seed) * (0.4 + 0.6 * life) * u_pxScale / max(clip.w, 0.1), 1.0, 18.0);
+  v_life = life;
+  v_color = mix(vec3(0.45, 0.66, 1.0), vec3(1.0, 0.62, 0.92), a_seed);
+}
+"#;
+
+pub const SPARK_FS: &str = r#"
+in float v_life;
+in vec3 v_color;
+out vec4 o_color;
+void main() {
+  vec2 d = gl_PointCoord - 0.5;
+  float a = exp(-dot(d, d) * 14.0);
+  o_color = vec4(v_color * a * v_life * v_life * 2.6, 1.0);
 }
 "#;
 

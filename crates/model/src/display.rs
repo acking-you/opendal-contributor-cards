@@ -14,9 +14,14 @@ pub fn thousands(n: u32) -> String {
     out
 }
 
-/// "3 releases", "1 release".
+/// "3 releases", "1 release", "2 people".
 pub fn plural(n: u32, word: &str) -> String {
-    format!("{} {word}{}", thousands(n), if n == 1 { "" } else { "s" })
+    let count = thousands(n);
+    match (n, word) {
+        (1, _) => format!("{count} {word}"),
+        (_, "person") => format!("{count} people"),
+        _ => format!("{count} {word}s"),
+    }
 }
 
 /// The UTC calendar date of unix seconds: (year, month 1-12, day 1-31).
@@ -85,6 +90,8 @@ mod tests {
         assert_eq!(thousands(1_000_000), "1,000,000");
         assert_eq!(plural(1, "release"), "1 release");
         assert_eq!(plural(1200, "commit"), "1,200 commits");
+        assert_eq!(plural(112, "person"), "112 people");
+        assert_eq!(plural(1, "person"), "1 person");
         assert_eq!(civil(1_643_718_896), (2022, 2, 1));
         assert_eq!(civil(0), (1970, 1, 1));
         assert_eq!(month_year_short(1_643_718_896), "02/22");

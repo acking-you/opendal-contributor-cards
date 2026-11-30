@@ -11,7 +11,7 @@
 use cards_geom::Terrain;
 use cards_gl::{Context as GL, Filter, Gl, Texture};
 use cards_model::{ATLAS_COLUMNS, ATLAS_TILE, Card, World};
-use cards_paint::{Env, Face};
+use cards_paint::{Env, Face, Spot};
 use web_sys::HtmlImageElement;
 
 use crate::canvas2d::{Canvas2d, MONO, Source};
@@ -201,7 +201,7 @@ impl NearCache {
             let Some(c) = world.cards.get(card) else {
                 continue;
             };
-            paint_front(&mut self.canvas, None, world, c, atlas, None);
+            paint_front(&mut self.canvas, None, None, world, c, atlas, None);
             if self
                 .texture
                 .put_canvas_layer(gl, &self.canvas.canvas, slot as i32)
@@ -227,10 +227,11 @@ impl NearCache {
 }
 
 /// Paints a card's front ink (and mask) with its picture: the big one when
-/// given, else its tile of the atlas.
+/// given, else its tile of the atlas; where its parts went, into `spots`.
 pub fn paint_front(
     ink: &mut Canvas2d,
     mask: Option<&mut Canvas2d>,
+    spots: Option<&mut Vec<Spot>>,
     world: &World,
     c: &Card,
     atlas: &HtmlImageElement,
@@ -270,16 +271,22 @@ pub fn paint_front(
         peaks: &land.peaks,
         face,
     };
-    cards_paint::front(ink, mask, c, &env);
+    cards_paint::front(ink, mask, spots, c, &env);
 }
 
-pub fn paint_back(ink: &mut Canvas2d, mask: Option<&mut Canvas2d>, world: &World, c: &Card) {
+pub fn paint_back(
+    ink: &mut Canvas2d,
+    mask: Option<&mut Canvas2d>,
+    spots: Option<&mut Vec<Spot>>,
+    world: &World,
+    c: &Card,
+) {
     let env: Env<'_, Source> = Env {
         world,
         peaks: &[],
         face: None,
     };
-    cards_paint::back(ink, mask, c, &env);
+    cards_paint::back(ink, mask, spots, c, &env);
 }
 
 /// The card in focus, painted at the screen's resolution.
@@ -293,6 +300,9 @@ pub struct HeroTextures {
     /// The land, for labelling its summits.
     pub land: Terrain,
     pub lo_hi: (f64, f64),
+    /// The parts of both faces the reader can point at, the back's marked
+    /// true.
+    pub spots: Vec<(bool, Spot)>,
 }
 
 pub const HERO_LAND: (usize, usize) = (448, 283);
@@ -321,10 +331,24 @@ impl HeroTextures {
             t.anisotropy(g, &gl.caps, 8.0);
             Ok(t)
         };
-        paint_front(&mut ink, Some(&mut mask), world, c, atlas, big);
+        let (mut front, mut back) = (Vec::new(), Vec::new());
+        paint_front(
+            &mut ink,
+            Some(&mut mask),
+            Some(&mut front),
+            world,
+            c,
+            atlas,
+            big,
+        );
         let (ink_t, mask_t) = (upload(&ink)?, upload(&mask)?);
-        paint_back(&mut ink, Some(&mut mask), world, c);
+        paint_back(&mut ink, Some(&mut mask), Some(&mut back), world, c);
         let (ink_b, mask_b) = (upload(&ink)?, upload(&mask)?);
+        let spots = front
+            .into_iter()
+            .map(|s| (false, s))
+            .chain(back.into_iter().map(|s| (true, s)))
+            .collect();
 
         let land = terrain_of(world, c);
         let heights = land.sample(HERO_LAND.0, HERO_LAND.1);
@@ -353,6 +377,7 @@ impl HeroTextures {
             height,
             land,
             lo_hi,
+            spots,
         })
     }
 

@@ -1,13 +1,15 @@
 //! Listeners: each turns a browser event into an [`Ev`] on the queue and
-//! returns. They live as long as the page.
+//! returns. They live as long as the page. A few only touch the page's own
+//! look (the card held up in the share sheet, the tooltips, the mouse's
+//! place as CSS variables) and so need no frame.
 
 use cards_scene::{Layout, PointerKind};
 use glam::Vec2;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 use web_sys::{
-    Element, Event, EventTarget, HtmlCanvasElement, HtmlInputElement, KeyboardEvent, PointerEvent,
-    WheelEvent,
+    Element, Event, EventTarget, HtmlCanvasElement, HtmlElement, HtmlInputElement, KeyboardEvent,
+    PointerEvent, WheelEvent,
 };
 
 use crate::app::{Ev, Queue};
@@ -136,6 +138,26 @@ pub fn attach(q: &Queue, canvas: &HtmlCanvasElement) -> Result<(), WebError> {
             return;
         }
         let key = e.key();
+        // a control reached by the keyboard presses itself (one only
+        // clicked keeps the focus but not the keys); a link standing in
+        // for a button takes the space bar as well as Enter
+        if key == " " || key == "Enter" {
+            let control = e
+                .target()
+                .and_then(|t| t.dyn_into::<HtmlElement>().ok())
+                .filter(|t| {
+                    (matches!(t.tag_name().as_str(), "BUTTON" | "A")
+                        || t.get_attribute("role").as_deref() == Some("button"))
+                        && t.matches(":focus-visible").unwrap_or(false)
+                });
+            if let Some(t) = control {
+                if key == " " && t.tag_name() != "BUTTON" {
+                    e.prevent_default();
+                    t.click();
+                }
+                return;
+            }
+        }
         if key == "/" {
             e.prevent_default();
             if let Ok(i) = dom::by_id::<HtmlInputElement>("q") {
@@ -243,7 +265,9 @@ pub fn attach(q: &Queue, canvas: &HtmlCanvasElement) -> Result<(), WebError> {
     })?;
 
     let toast: Element = dom::by_id("toast")?;
-    for host in ["panel", "top", "dock"] {
+    for host in [
+        "panel", "top", "dock", "hint", "intro", "lit", "sheet", "labels",
+    ] {
         let Some(el) = doc.get_element_by_id(host) else {
             continue;
         };
@@ -253,7 +277,15 @@ pub fn attach(q: &Queue, canvas: &HtmlCanvasElement) -> Result<(), WebError> {
             let Some(t) = e.target().and_then(|t| t.dyn_into::<Element>().ok()) else {
                 return;
             };
+            // a word in the world
+            if let Some(l) = t.closest(".label[data-label]").ok().flatten() {
+                if let Some(v) = l.get_attribute("data-label") {
+                    push(&q14, Ev::Act(format!("label|{v}")));
+                }
+                return;
+            }
             if let Some(b) = t.closest("[data-layout]").ok().flatten() {
+                e.prevent_default();
                 if let Some(l) = b
                     .get_attribute("data-layout")
                     .as_deref()
@@ -265,16 +297,152 @@ pub fn attach(q: &Queue, canvas: &HtmlCanvasElement) -> Result<(), WebError> {
             }
             if let Some(b) = t.closest("[data-act]").ok().flatten() {
                 let act = b.get_attribute("data-act").unwrap_or_default();
-                if act == "share" {
-                    // needs the click's gesture: done here, not in a frame
-                    crate::share::share_here(&toast);
-                    return;
+                // these need the click's own gesture: done here, not in a frame
+                match act.as_str() {
+                    "native-share" => {
+                        crate::share::share_here(&toast);
+                        return;
+                    }
+                    "copy-link" => {
+                        crate::share::copy_link(&toast, "Link copied");
+                        return;
+                    }
+                    "copy-card" => {
+                        crate::share::copy_link(&toast, "Link to this card copied");
+                        return;
+                    }
+                    _ => {}
                 }
                 e.prevent_default();
                 push(&q14, Ev::Act(act));
+                return;
+            }
+            // the card held up in the share sheet turns over when pressed
+            if let Some(h) = t.closest("#holo").ok().flatten() {
+                crate::share::turn(&h);
             }
         })?;
     }
+    holo()?;
+    tips()?;
+    // the mouse's place over the page, for whatever leans after it
+    if let Some(root) = doc.document_element() {
+        on::<PointerEvent>(w.as_ref(), "pointermove", true, move |e| {
+            if e.pointer_type() != "mouse" {
+                return;
+            }
+            let Ok(win) = dom::window() else { return };
+            let (vw, vh) = (
+                win.inner_width()
+                    .ok()
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(1.0),
+                win.inner_height()
+                    .ok()
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(1.0),
+            );
+            let x = f64::from(e.client_x()) / vw.max(1.0) * 2.0 - 1.0;
+            let y = f64::from(e.client_y()) / vh.max(1.0) * 2.0 - 1.0;
+            dom::style(&root, "--px", &format!("{x:.3}"));
+            dom::style(&root, "--py", &format!("{y:.3}"));
+        })?;
+    }
+    Ok(())
+}
+
+/// The card in the share sheet turns to face the pointer and catches its
+/// light: CSS variables for its angle and the light's place.
+fn holo() -> Result<(), WebError> {
+    let Some(holo) = dom::document()?.get_element_by_id("holo") else {
+        return Ok(());
+    };
+    let el = holo.clone();
+    on::<PointerEvent>(holo.as_ref(), "pointermove", true, move |e| {
+        let r = el.get_bounding_client_rect();
+        let x = ((f64::from(e.client_x()) - r.left()) / r.width().max(1.0)).clamp(0.0, 1.0);
+        let y = ((f64::from(e.client_y()) - r.top()) / r.height().max(1.0)).clamp(0.0, 1.0);
+        dom::class(&el, "active", true);
+        dom::style(&el, "--ry", &format!("{:.2}deg", (x - 0.5) * 28.0));
+        dom::style(&el, "--rx", &format!("{:.2}deg", (0.5 - y) * 22.0));
+        dom::style(&el, "--mx", &format!("{:.1}%", x * 100.0));
+        dom::style(&el, "--my", &format!("{:.1}%", y * 100.0));
+        let off = ((x - 0.5).powi(2) + (y - 0.5).powi(2)).sqrt() * 2.0;
+        dom::style(&el, "--hyp", &format!("{:.3}", off.min(1.0)));
+    })?;
+    let el = holo.clone();
+    on::<PointerEvent>(holo.as_ref(), "pointerleave", true, move |_| {
+        dom::class(&el, "active", false);
+        for v in ["--ry", "--rx", "--mx", "--my", "--hyp"] {
+            if let Some(h) = el.dyn_ref::<HtmlElement>() {
+                let _ = h.style().remove_property(v);
+            }
+        }
+    })?;
+    let el = holo.clone();
+    on::<KeyboardEvent>(holo.as_ref(), "keydown", false, move |e| {
+        if e.key() == "Enter" || e.key() == " " {
+            e.prevent_default();
+            e.stop_propagation();
+            crate::share::turn(&el);
+        }
+    })?;
+    Ok(())
+}
+
+/// Anything with a `data-tip` says it in the tooltip while pointed at.
+fn tips() -> Result<(), WebError> {
+    let doc = dom::document()?;
+    let tip: Element = dom::by_id("tip")?;
+    let mine = std::rc::Rc::new(std::cell::Cell::new(false));
+    let (t, m) = (tip.clone(), mine.clone());
+    on::<PointerEvent>(doc.as_ref(), "pointermove", true, move |e| {
+        let over = e
+            .target()
+            .and_then(|t| t.dyn_into::<Element>().ok())
+            .and_then(|t| t.closest("[data-tip]").ok().flatten());
+        match over.and_then(|o| o.get_attribute("data-tip")) {
+            Some(words) if e.pointer_type() == "mouse" => {
+                let (head, rest) = words.split_once(" · ").unwrap_or((words.as_str(), ""));
+                dom::html(
+                    &t,
+                    &format!(
+                        "<b>{}</b>{}",
+                        dom::esc(head),
+                        if rest.is_empty() {
+                            String::new()
+                        } else {
+                            format!("<span>{}</span>", dom::esc(rest))
+                        }
+                    ),
+                );
+                dom::style(
+                    &t,
+                    "transform",
+                    &format!(
+                        "translate3d({}px,{}px,0)",
+                        e.client_x() + 14,
+                        e.client_y() + 16
+                    ),
+                );
+                dom::show(&t, true);
+                m.set(true);
+            }
+            _ => {
+                if m.replace(false) {
+                    dom::show(&t, false);
+                }
+            }
+        }
+    })?;
+    // a press does what the tip said, and the tip goes until the pointer
+    // moves again (what was pressed may have faded out from under it)
+    let (t, m) = (tip, mine);
+    on::<PointerEvent>(doc.as_ref(), "pointerdown", true, move |_| {
+        if m.replace(false) {
+            dom::show(&t, false);
+        }
+    })?;
     Ok(())
 }
 

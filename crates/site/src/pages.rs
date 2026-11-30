@@ -8,6 +8,7 @@ use crate::Options;
 pub struct Copy<'a> {
     pub title: &'a str,
     pub accent: &'a str,
+    /// `[words](action)` makes the words a button (see [`rich`]).
     pub lede: &'a str,
     pub contribute: &'a str,
 }
@@ -30,6 +31,37 @@ pub fn esc(s: &str) -> String {
             c => out.push(c),
         }
     }
+    out
+}
+
+/// Text where `[words](action)` becomes a button that does `action`:
+/// `layout:<key>` arranges everyone, anything else is a `data-act`.
+pub fn rich(s: &str) -> String {
+    let mut out = String::new();
+    let mut rest = s;
+    while let Some(open) = rest.find('[') {
+        let (head, tail) = rest.split_at(open);
+        let parsed = tail.find("](").and_then(|mid| {
+            let close = tail[mid..].find(')')? + mid;
+            Some((&tail[1..mid], &tail[mid + 2..close], close))
+        });
+        let Some((words, act, close)) = parsed else {
+            break;
+        };
+        out.push_str(&esc(head));
+        let attr = match act.strip_prefix("layout:") {
+            Some(layout) => format!(r#"data-layout="{}""#, esc(layout)),
+            None => format!(r#"data-act="{}" aria-pressed="false""#, esc(act)),
+        };
+        // a link rather than a button, so a long phrase wraps with the
+        // sentence around it instead of breaking out as one block
+        out.push_str(&format!(
+            r##"<a class="hl" href="#" role="button" {attr}>{}</a>"##,
+            esc(words)
+        ));
+        rest = &tail[close + 1..];
+    }
+    out.push_str(&esc(rest));
     out
 }
 
@@ -180,6 +212,7 @@ impl Pages<'_> {
   </div>
   <a class="icon" href="{gh}" aria-label="{name} on GitHub">{GH}</a>
 </header>
+<div id="lit" class="lit" role="status" aria-live="polite" hidden></div>
 <nav id="dock" class="dock" aria-label="Arrange everyone">
   <button type="button" data-layout="galaxy" aria-pressed="true">{I_GALAXY}<span>Galaxy</span></button>
   <button type="button" data-layout="helix" aria-pressed="false">{I_HELIX}<span>Helix</span></button>
@@ -193,7 +226,28 @@ impl Pages<'_> {
 <aside id="panel" class="panel" hidden aria-label="The card in focus"></aside>
 <div id="tip" class="tip" hidden></div>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
-<p id="notice" class="notice" hidden></p>"##,
+<p id="notice" class="notice" hidden></p>
+<div id="sheet" class="sheet" hidden>
+  <div class="sheet-bg" data-act="sheet-close"></div>
+  <section class="sheet-box" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+    <button class="close" data-act="sheet-close" aria-label="Close"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 3.5 9 9m0-9-9 9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
+    <p class="eyebrow" id="sheet-title">Share this card</p>
+    <div id="holo" class="holo" role="button" tabindex="0" aria-label="The card: move over it to catch the light, press it to turn it over">
+      <div class="holo-card">
+        <div class="face front"><i class="foil"></i><i class="glare"></i></div>
+        <div class="face back"><i class="foil"></i><i class="glare"></i></div>
+      </div>
+    </div>
+    <p class="sheet-hint">Move over the card to catch the light · press it to turn it over</p>
+    <div class="sheet-acts">
+      <button class="act primary" type="button" data-act="copy-link">Copy link</button>
+      <a class="act" id="sheet-x" href="{gh}" target="_blank" rel="noopener">Post on X</a>
+      <button class="act" type="button" data-act="save">Download PNG</button>
+      <button class="act" type="button" data-act="native-share">Share…</button>
+    </div>
+    <p class="sheet-url"><code id="sheet-url"></code></p>
+  </section>
+</div>"##,
             name = esc(&site.name),
             gh = esc(&site.github),
             unofficial = if site.official { "" } else { " · unofficial" },
@@ -300,11 +354,16 @@ impl Pages<'_> {
 </head>
 <body>
 {chrome}
-<section class="intro" aria-labelledby="intro-title">
-  <p class="eyebrow">{name} · Contributors</p>
-  <h1 id="intro-title">{ct} <span>{ca}</span></h1>
+<section id="intro" class="intro" aria-labelledby="intro-title">
+  <p class="eyebrow"><a href="{website}" target="_blank" rel="noopener" data-tip="{name} · the project's own site ↗">{name}</a> · <button type="button" data-act="list" data-tip="Contributors · everyone as a list">Contributors</button></p>
+  <h1 id="intro-title"><button type="button" class="title" data-act="replay" data-tip="Replay the big bang · everyone gathers at the heart and bursts out again">{ct} <span>{ca}</span></button></h1>
   <p class="lede">{lede}</p>
-  <dl class="totals"><div><dt>Contributors</dt><dd>{people}</dd></div><div><dt>Commits</dt><dd>{commits}</dd></div><div><dt>Reviews</dt><dd>{reviews}</dd></div><div><dt>Releases</dt><dd>{releases}</dd></div></dl>
+  <div class="totals">
+    <button type="button" data-act="list" data-tip="Everyone · see them all as a list"><b data-count="{people_n}">{people}</b><span>Contributors</span></button>
+    <button type="button" data-act="lit-commits" aria-pressed="false" data-tip="Light up · everyone who landed a change"><b data-count="{commits_n}">{commits}</b><span>Commits</span></button>
+    <button type="button" data-act="lit-reviews" aria-pressed="false" data-tip="Light up · everyone who reviewed a pull request"><b data-count="{reviews_n}">{reviews}</b><span>Reviews</span></button>
+    <button type="button" data-layout="helix" data-tip="A helix through time · everyone by when they arrived"><b data-count="{releases_n}">{releases}</b><span>Releases</span></button>
+  </div>
   <p class="cta"><a href="{contribute}">Become a contributor →</a></p>
 </section>
 <main id="main" class="record">
@@ -320,13 +379,18 @@ impl Pages<'_> {
             head = self.head("./", &title, &desc, base, &image, false),
             chrome = self.chrome("./"),
             name = esc(&w.site.name),
+            website = esc(&w.site.website),
             ct = esc(copy.title),
             ca = esc(copy.accent),
-            lede = esc(copy.lede),
+            lede = rich(copy.lede),
             people = thousands(t.people),
             commits = thousands(t.commits),
             reviews = thousands(t.reviews),
             releases = thousands(t.releases),
+            people_n = t.people,
+            commits_n = t.commits,
+            reviews_n = t.reviews,
+            releases_n = t.releases,
             contribute = esc(copy.contribute),
             roster = self.roster("./"),
             foot = self.foot(),
@@ -497,5 +561,15 @@ mod tests {
         );
         assert_eq!(seg("张三"), "%E5%BC%A0%E4%B8%89");
         assert_eq!(seg("a-b_c.d"), "a-b_c.d");
+    }
+
+    #[test]
+    fn rich_text_makes_buttons_of_its_marked_words() {
+        let s = "Who [landed a change](lit-commits), in [order](layout:wall) & more [unclosed";
+        let html = rich(s);
+        assert!(html.contains(r##"<a class="hl" href="#" role="button" data-act="lit-commits" aria-pressed="false">landed a change</a>"##), "{html}");
+        assert!(html.contains(r#"data-layout="wall">order</a>"#), "{html}");
+        assert!(html.ends_with("&amp; more [unclosed"), "{html}");
+        assert_eq!(rich("<b>"), "&lt;b&gt;");
     }
 }

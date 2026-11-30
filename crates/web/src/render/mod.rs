@@ -16,6 +16,8 @@ use crate::error::WebError;
 use crate::textures::{Atlases, HeroTextures, NearCache};
 
 const BLOOM_LEVELS: usize = 6;
+/// The most sparks the mouse can have shed at once.
+const SPARKS: usize = 260;
 
 struct Programs {
     cards: Program,
@@ -28,6 +30,7 @@ struct Programs {
     core: Program,
     halo: Program,
     beam: Program,
+    sparks: Program,
     down: Program,
     up: Program,
     composite: Program,
@@ -57,6 +60,90 @@ pub struct CardStatic {
     pub color: [f32; 4],
 }
 
+/// One spark: where, which way, how much of its life is left (1 to 0), how
+/// long it lives, and a number of its own.
+struct Spark {
+    pos: Vec3,
+    vel: Vec3,
+    life: f32,
+    span: f32,
+    seed: f32,
+}
+
+/// The sparks the mouse sheds as it moves over the galaxy.
+struct Sparks {
+    vao: WebGlVertexArrayObject,
+    buffer: Buffer,
+    live: Vec<Spark>,
+    /// Where the mouse was last frame, while it was felt.
+    last: Option<Vec3>,
+    /// Time towards the next spark shed by a still mouse.
+    idle: f32,
+    rng: u32,
+    scratch: Vec<f32>,
+}
+
+impl Sparks {
+    fn random(&mut self) -> f32 {
+        // xorshift: plenty for sparks
+        let mut x = self.rng;
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        self.rng = x;
+        (x >> 8) as f32 / (1u32 << 24) as f32
+    }
+
+    fn shed(&mut self, at: Vec3, push: Vec3) {
+        if self.live.len() >= SPARKS {
+            self.live.remove(0);
+        }
+        let (a, b, c, d) = (self.random(), self.random(), self.random(), self.random());
+        let seed = self.random();
+        let angle = a * std::f32::consts::TAU;
+        let out = Vec3::new(angle.cos(), 0.0, angle.sin()) * (0.4 + 1.4 * b);
+        self.live.push(Spark {
+            pos: at + Vec3::new(0.0, 0.2 + 0.4 * c, 0.0),
+            vel: out + Vec3::Y * (0.5 + 1.6 * c) + push * 0.35,
+            life: 1.0,
+            span: 0.8 + 1.1 * d,
+            seed,
+        });
+    }
+
+    /// Ages the sparks by `dt` and sheds new ones along the mouse's path.
+    fn update(&mut self, dt: f32, cursor: [f32; 4]) {
+        for s in &mut self.live {
+            s.life -= dt / s.span;
+            s.pos += s.vel * dt;
+            s.vel *= (-1.5 * dt).exp();
+            s.vel.y -= 0.35 * dt;
+        }
+        self.live.retain(|s| s.life > 0.0);
+        let at = Vec3::new(cursor[0], cursor[1], cursor[2]);
+        if cursor[3] < 0.5 || dt <= 0.0 {
+            self.last = None;
+            return;
+        }
+        if let Some(last) = self.last {
+            let moved = at - last;
+            let n = ((moved.length() / 0.3) as usize).min(14);
+            let push = moved / dt.max(1e-3);
+            for k in 0..n {
+                let t = (k as f32 + 0.5) / n as f32;
+                self.shed(last.lerp(at, t), push.clamp_length_max(8.0));
+            }
+        }
+        // a still mouse smoulders
+        self.idle += dt;
+        if self.idle > 0.09 {
+            self.idle = 0.0;
+            self.shed(at, Vec3::ZERO);
+        }
+        self.last = Some(at);
+    }
+}
+
 pub struct Renderer {
     pub gl: Gl,
     programs: Programs,
@@ -77,6 +164,7 @@ pub struct Renderer {
     bar_count: i32,
     statics: Vec<CardStatic>,
     targets: Option<Targets>,
+    sparks: Sparks,
     /// The drawing buffer in device pixels.
     pub size: (i32, i32),
     /// The share of the drawing buffer rendered (dynamic resolution).
@@ -126,6 +214,7 @@ impl Renderer {
             core: build(g, "", shaders::CORE_VS, shaders::CORE_FS, "core")?,
             halo: build(g, "", shaders::HALO_VS, shaders::HALO_FS, "halo")?,
             beam: build(g, "", shaders::BEAM_VS, shaders::BEAM_FS, "beam")?,
+            sparks: build(g, "", shaders::SPARK_VS, shaders::SPARK_FS, "sparks")?,
             down: build(
                 g,
                 "",
@@ -322,6 +411,32 @@ impl Renderer {
         g.vertex_attrib_pointer_with_i32(1, 2, GL::FLOAT, false, 20, 12);
         g.bind_vertex_array(None);
 
+        let spark_vao = g
+            .create_vertex_array()
+            .ok_or(WebError::Missing("a vertex array"))?;
+        g.bind_vertex_array(Some(&spark_vao));
+        let spark_buf = Buffer::new(
+            g,
+            GL::ARRAY_BUFFER,
+            &vec![0u8; SPARKS * 5 * 4],
+            GL::DYNAMIC_DRAW,
+        )?;
+        g.bind_buffer(GL::ARRAY_BUFFER, Some(&spark_buf.buffer));
+        g.enable_vertex_attrib_array(0);
+        g.vertex_attrib_pointer_with_i32(0, 4, GL::FLOAT, false, 20, 0);
+        g.enable_vertex_attrib_array(1);
+        g.vertex_attrib_pointer_with_i32(1, 1, GL::FLOAT, false, 20, 16);
+        g.bind_vertex_array(None);
+        let sparks = Sparks {
+            vao: spark_vao,
+            buffer: spark_buf,
+            live: Vec::with_capacity(SPARKS),
+            last: None,
+            idle: 0.0,
+            rng: 0x9e37_79b9,
+            scratch: Vec::with_capacity(SPARKS * 5),
+        };
+
         let hdr = gl.caps.hdr();
         Ok(Self {
             gl,
@@ -342,6 +457,7 @@ impl Renderer {
             bar_count: 0,
             statics,
             targets: None,
+            sparks,
             size: (1, 1),
             scale: 1.0,
             hdr,
@@ -390,6 +506,11 @@ impl Renderer {
         let w = (css_w * dpr).round().max(1.0) as i32;
         let h = (css_h * dpr).round().max(1.0) as i32;
         self.size = (w, h);
+    }
+
+    /// Ages the mouse's sparks and sheds new ones where it went.
+    pub fn update_sparks(&mut self, dt: f32, cursor: [f32; 4]) {
+        self.sparks.update(dt, cursor);
     }
 
     fn ensure_targets(&mut self) -> Result<(), WebError> {
@@ -456,11 +577,20 @@ impl Renderer {
         let cam = &frame.camera;
         let vp = frame.view_proj.to_cols_array();
         let eye = frame.eye.to_array();
-        let light = (cam.right() * -0.38 + cam.up() * 0.56 - cam.forward() * 0.74)
+        // the key light; over unfolded land the mouse steers it like a sun
+        let sun = frame.sun;
+        let light = (cam.right() * (-0.38 + 1.1 * sun.x) + cam.up() * (0.56 + 0.55 * sun.y)
+            - cam.forward() * 0.74)
             .normalize()
             .to_array();
         let fog = [0.0035, 0.0049, 0.0078];
         let fog_density = 0.85 / (home_distance * 1.7).powi(2);
+        let ripples: Vec<f32> = frame.ripples.iter().flatten().copied().collect();
+        let ripple_shape = [
+            cards_scene::RIPPLE_SPEED,
+            cards_scene::RIPPLE_WIDTH,
+            cards_scene::RIPPLE_FADE,
+        ];
 
         // the crowd's per-frame attributes
         self.scratch.clear();
@@ -498,6 +628,13 @@ impl Renderer {
         p.sky.f1(g, "u_floor", frame.floor);
         p.sky.f1(g, "u_time", frame.time);
         p.sky.f1(g, "u_recede", frame.recede);
+        p.sky.f4(g, "u_cursor", frame.cursor);
+        p.sky.f4v(g, "u_ripples", &ripples);
+        p.sky.f3(g, "u_rippleShape", ripple_shape);
+        p.sky.f4(g, "u_wish", frame.wish);
+        p.sky.f3(g, "u_right", cam.right().to_array());
+        p.sky.f3(g, "u_up", cam.up().to_array());
+        p.sky.f3(g, "u_fwd", cam.forward().to_array());
         g.bind_vertex_array(Some(&self.empty_vao));
         g.draw_arrays(GL::TRIANGLES, 0, 3);
 
@@ -538,6 +675,7 @@ impl Renderer {
             "u_coreLight",
             frame.galaxy * if self.hdr { 1.0 } else { 0.6 },
         );
+        p.cards.f4(g, "u_cursor", frame.cursor);
         self.card_mesh
             .draw_instanced(g, frame.instances.len() as i32);
 
@@ -578,6 +716,10 @@ impl Renderer {
             p.dust.f1(g, "u_pxScale", px_scale);
             p.dust.f1(g, "u_arms", cards_scene::ARMS);
             p.dust.f1(g, "u_speed", cards_scene::PATTERN_SPEED);
+            p.dust.f1(g, "u_flow", cards_scene::DUST_FLOW);
+            p.dust.f4(g, "u_cursor", frame.cursor);
+            p.dust.f4v(g, "u_ripples", &ripples);
+            p.dust.f3(g, "u_rippleShape", ripple_shape);
             g.bind_vertex_array(Some(&self.dust_vao));
             g.draw_arrays(GL::POINTS, 0, self.dust_count);
             p.core.use_on(g);
@@ -596,12 +738,30 @@ impl Renderer {
             g.draw_arrays(GL::TRIANGLES, 0, 6);
         }
 
+        // the sparks the mouse sheds
+        if !self.sparks.live.is_empty() {
+            self.sparks.scratch.clear();
+            for s in &self.sparks.live {
+                self.sparks
+                    .scratch
+                    .extend_from_slice(&[s.pos.x, s.pos.y, s.pos.z, s.life, s.seed]);
+            }
+            self.sparks.buffer.write(g, f32_bytes(&self.sparks.scratch));
+            let px_scale = self.size.1 as f32 * self.scale / (2.0 * (cam.fov / 2.0).tan());
+            p.sparks.use_on(g);
+            p.sparks.mat4(g, "u_viewProj", &vp);
+            p.sparks.f1(g, "u_pxScale", px_scale);
+            g.bind_vertex_array(Some(&self.sparks.vao));
+            g.draw_arrays(GL::POINTS, 0, self.sparks.live.len() as i32);
+        }
+
         // the stars, behind everything
         p.stars.use_on(g);
         p.stars.mat4(g, "u_viewProj", &vp);
         p.stars.f3(g, "u_eye", eye);
         p.stars.f1(g, "u_time", frame.time);
         p.stars.f1(g, "u_px", self.dpr * self.scale);
+        p.stars.f4(g, "u_cursorDir", frame.cursor_dir);
         g.bind_vertex_array(Some(&self.stars_vao));
         g.draw_arrays(GL::POINTS, 0, self.stars_count);
         g.disable(GL::BLEND);
@@ -667,6 +827,18 @@ impl Renderer {
         p.hero.f4(g, "u_state", [0.0, 0.0, 0.0, 0.0]);
         p.hero.f4(g, "u_meta", stat.meta);
         p.hero.f4(g, "u_color", stat.color);
+        p.hero.f4(
+            g,
+            "u_glare",
+            [
+                h.glare[0],
+                h.glare[1],
+                h.glare[2],
+                if h.back { 1.0 } else { 0.0 },
+            ],
+        );
+        p.hero.f4(g, "u_spot", h.spot);
+        p.hero.f2(g, "u_spotOn", h.spot_on);
         self.hero_mesh.draw(g);
 
         let Some(t) = tex.filter(|t| t.card == h.index && h.unfold > 0.001) else {

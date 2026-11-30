@@ -20,7 +20,7 @@ pub use id::{CardId, CardIdError};
 pub type EncodeError = postcard::Error;
 
 /// Bumped on every change to the types in this crate.
-pub const FORMAT: u32 = 1;
+pub const FORMAT: u32 = 2;
 
 /// The card is drawn on a 1000 × 631 unit face (a credit card's proportions).
 pub const CARD_W: f32 = 1000.0;
@@ -228,6 +228,9 @@ pub struct Line {
     pub shipped: Shipped,
     /// The conventional-commit scope ("services/s3"), or empty.
     pub scope: String,
+    /// The place in the code it counts towards in [`Card::places`] ("s3"),
+    /// or empty: a change is counted in one place only.
+    pub place: String,
     /// The conventional-commit type ("feat"), or empty.
     pub kind: String,
     pub subject: String,
@@ -355,6 +358,7 @@ mod tests {
         let line = Line {
             shipped: Shipped::In(0),
             scope: "services/s3".into(),
+            place: "s3".into(),
             kind: "feat".into(),
             subject: "support conditional writes".into(),
             pr: Some(42),

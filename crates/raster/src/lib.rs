@@ -312,6 +312,7 @@ mod tests {
             latest: vec![Line {
                 shipped: Shipped::Next,
                 scope: "services/s3".into(),
+                place: "s3".into(),
                 kind: "feat".into(),
                 subject: "support conditional writes".into(),
                 pr: Some(1),

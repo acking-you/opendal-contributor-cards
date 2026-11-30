@@ -16,7 +16,7 @@ mod layout;
 mod surface;
 
 pub use flat::{LEVELS, Land, Side, face};
-pub use layout::{Env, Face, back, front};
+pub use layout::{Env, Face, Part, Spot, back, front};
 pub use surface::{Align, Family, Font, Rgba, Surface, palette};
 
 use cards_geom::Terrain;

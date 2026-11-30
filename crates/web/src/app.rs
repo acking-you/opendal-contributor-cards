@@ -7,6 +7,7 @@ use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 
 use cards_model::{Detail, Role, Shipped, World};
+use cards_paint::Part;
 use cards_scene::{Action, CardInfo, Director, LabelKind, Layout, Mode, PointerKind, Stage};
 use glam::{Vec2, Vec3};
 use wasm_bindgen::JsCast;
@@ -16,7 +17,7 @@ use crate::dom::{self, esc};
 use crate::error::WebError;
 use crate::render::{CardStatic, Renderer};
 use crate::textures::{Atlases, HeroTextures, NearCache};
-use crate::ui::{self, Labels, Tab};
+use crate::ui::{self, Labels, Narrow, Tab};
 
 /// Something that happened on the page, waiting for the next frame.
 pub enum Ev {
@@ -95,6 +96,20 @@ pub struct App {
     tab: Tab,
     shown: usize,
     filter: Option<u8>,
+    /// The list narrowed to a place, a month or a release.
+    narrow: Option<Narrow>,
+    /// Who is lit up in the world, when the reader asked: what asked, in
+    /// words, and who.
+    lit: Option<(String, String, Vec<bool>)>,
+    lit_el: Element,
+    sheet: Element,
+    holo: Element,
+    toast: Element,
+    /// The front page's figures, counted up as the world opens.
+    counts: Vec<(Element, u32)>,
+    alive: f32,
+    /// Whether the galaxy is drawn in close, by the hint's "zoom".
+    zoomed: bool,
     strata: Vec<[f32; 4]>,
     orientation_base: Option<(f32, f32)>,
     pointer: Vec2,
@@ -223,6 +238,13 @@ impl App {
             })
             .collect();
         let title = dom::document()?.title();
+        let counts = dom::query_all("[data-count]")
+            .into_iter()
+            .filter_map(|el| {
+                let n = el.get_attribute("data-count")?.parse().ok()?;
+                Some((el, n))
+            })
+            .collect();
         let mut app = Self {
             world,
             root,
@@ -253,6 +275,15 @@ impl App {
             tab: Tab::Changes,
             shown: 60,
             filter: None,
+            narrow: None,
+            lit: None,
+            lit_el: dom::by_id("lit")?,
+            sheet: dom::by_id("sheet")?,
+            holo: dom::by_id("holo")?,
+            toast: dom::by_id("toast")?,
+            counts,
+            alive: 0.0,
+            zoomed: false,
             strata: Vec::new(),
             orientation_base: None,
             pointer: Vec2::ZERO,
@@ -367,6 +398,7 @@ impl App {
         let dt = (((now - self.last) / 1000.0) as f32).clamp(0.0, 0.1);
         self.last = now;
         self.drain(dt)?;
+        self.count_up(dt);
 
         if !self.atlases.lands_done(&self.world) {
             self.atlases
@@ -375,6 +407,7 @@ impl App {
         self.adapt(dt);
 
         let frame = self.director.update(dt);
+        self.renderer.update_sparks(dt, frame.cursor);
         // the cards nearest the eye get their full fronts
         let cam = frame.camera;
         let tan = (cam.fov / 2.0).tan();
@@ -484,12 +517,15 @@ impl App {
                 self.pointer = at;
                 self.director
                     .pointer_move(id, kind, at, dt.max(1.0 / 120.0));
-                if self.director.hovered().is_some() {
+                if self.director.hovered().is_some() || self.director.hovered_spot().is_some() {
                     dom::style(
                         &self.tip,
                         "transform",
                         &format!("translate3d({}px,{}px,0)", at.x + 16.0, at.y + 18.0),
                     );
+                }
+                if kind == PointerKind::Mouse {
+                    self.cursor_at(at);
                 }
             }
             Ev::PointerUp { id, at } => self.director.pointer_up(id, at),
@@ -576,12 +612,27 @@ impl App {
     }
 
     fn key(&mut self, key: &str) {
+        // the share sheet takes the keys while it is open
+        if !self.sheet.has_attribute("hidden") {
+            match key {
+                "Escape" => self.close_sheet(),
+                // Enter and the space bar turn it where it has the focus
+                "f" => {
+                    crate::share::turn(&self.holo);
+                }
+                _ => {}
+            }
+            return;
+        }
         let mode = self.director.mode();
         match key {
             "Escape" => match mode {
                 Mode::Unfold => self.director.set_unfold(false),
                 Mode::Focus => self.director.unfocus(),
-                Mode::Galaxy => self.close_results(),
+                Mode::Galaxy => {
+                    self.close_results();
+                    self.clear_lit();
+                }
             },
             "ArrowRight" | "j" if mode != Mode::Galaxy => self.director.step(1),
             "ArrowLeft" | "k" if mode != Mode::Galaxy => self.director.step(-1),
@@ -605,6 +656,10 @@ impl App {
 
     fn run_search(&mut self, q: &str) {
         let terms: Vec<String> = q.split_whitespace().map(str::to_lowercase).collect();
+        // a search takes over from whatever was lit
+        if self.lit.take().is_some() {
+            self.show_lit();
+        }
         if terms.is_empty() {
             self.director.set_matches(None);
             self.hits.clear();
@@ -713,12 +768,14 @@ impl App {
                 self.tab = Tab::Changes;
                 self.shown = 60;
                 self.filter = None;
+                self.narrow = None;
                 self.render_panel();
             }
             "tab-acts" => {
                 self.tab = Tab::Acts;
                 self.shown = 60;
                 self.filter = None;
+                self.narrow = None;
                 self.render_panel();
             }
             chip if chip.starts_with("chip-") => {
@@ -726,9 +783,57 @@ impl App {
                 self.shown = 60;
                 self.render_panel();
             }
+            acts if acts.starts_with("acts-") => {
+                let kind = acts
+                    .strip_prefix("acts-")
+                    .and_then(|k| k.parse::<u8>().ok());
+                self.list(Tab::Acts, kind, None);
+            }
+            row if row.starts_with("row-") => {
+                if let Some(k) = row.strip_prefix("row-").and_then(|k| k.parse::<u8>().ok()) {
+                    let (tab, filter) = self.row_of(k);
+                    self.list(tab, Some(filter), None);
+                }
+            }
+            cell if cell.starts_with("cell-") => {
+                let mut parts = cell.trim_start_matches("cell-").splitn(2, '-');
+                let k = parts.next().and_then(|k| k.parse::<u8>().ok());
+                let m = parts.next().and_then(|m| m.parse::<i64>().ok());
+                if let (Some(k), Some(m)) = (k, m) {
+                    let (tab, filter) = self.row_of(k);
+                    let narrow = Narrow::Month(m);
+                    if self.narrow.as_ref() == Some(&narrow) && self.filter == Some(filter) {
+                        self.list(tab, None, None);
+                    } else {
+                        self.list(tab, Some(filter), Some(narrow));
+                    }
+                }
+            }
+            place if place.starts_with("place-") => {
+                // the place's summit rises with its changes listed
+                let p = place.trim_start_matches("place-").to_owned();
+                self.narrow_to(Narrow::Place(p));
+                if self.narrow.is_some() && self.director.mode() == Mode::Focus {
+                    self.director.set_unfold(true);
+                }
+            }
+            only if only.starts_with("only-") => {
+                let p = only.trim_start_matches("only-").to_owned();
+                self.narrow_to(Narrow::Place(p));
+            }
+            release if release.starts_with("release-") => {
+                if let Some(r) = release
+                    .strip_prefix("release-")
+                    .and_then(|r| r.parse().ok())
+                {
+                    self.narrow_to(Narrow::Release(r));
+                }
+            }
+            "narrow-clear" => self.list(self.tab, self.filter, None),
             "save" => self.save()?,
             "home" => {
                 self.director.unfocus();
+                self.clear_lit();
             }
             "list" => {
                 let html = dom::document()?
@@ -740,9 +845,464 @@ impl App {
                     dom::attr(&b, "aria-pressed", if on { "true" } else { "false" });
                 }
             }
+            "replay" => {
+                self.clear_lit();
+                self.queue
+                    .borrow_mut()
+                    .push_back(Ev::Layout(Layout::Galaxy));
+                self.director.replay_intro();
+                self.alive = 0.0;
+            }
+            "spin" => self.director.orbit(0.9, 0.0),
+            "zoom" => match self.director.mode() {
+                Mode::Galaxy => {
+                    let dy = if self.zoomed { 260.0 } else { -260.0 };
+                    self.director.wheel(dy);
+                    self.director.wheel(dy);
+                    self.zoomed = !self.zoomed;
+                }
+                Mode::Unfold => self.director.wheel(-240.0),
+                Mode::Focus => self.director.set_unfold(true),
+            },
+            "random" => {
+                let n = self.world.cards.len();
+                if n > 0 {
+                    let i = (js_sys::Math::random() * n as f64) as usize % n;
+                    self.director.focus(i);
+                }
+            }
+            "ripple" => {
+                let r = self.renderer.galaxy_radius * 0.6;
+                let a = js_sys::Math::random() as f32 * std::f32::consts::TAU;
+                self.director
+                    .ripple(Vec3::new(r * a.cos(), 0.0, r * a.sin()) * 0.5);
+            }
+            "sun" => self.director.sweep_sun(),
+            "search" => {
+                let _ = self.search.focus();
+            }
+            "tour-land" => self.tour(true),
+            "tour-releases" => self.tour(false),
+            "lit-clear" => self.clear_lit(),
+            lit if lit.starts_with("lit-") => self.light(lit),
+            "share" => self.open_sheet()?,
+            "sheet-close" => self.close_sheet(),
+            "copy-card" => crate::share::copy_link(&self.toast, "Link to this card copied"),
+            label if label.starts_with("label|") => self.label(label),
             _ => {}
         }
         Ok(())
+    }
+
+    /// The list's tab and chip for a row of the wall: an area's changes, or
+    /// a kind of the rest.
+    fn row_of(&self, k: u8) -> (Tab, u8) {
+        let areas = u8::try_from(self.world.site.areas.len()).unwrap_or(u8::MAX);
+        if k < areas {
+            (Tab::Changes, k)
+        } else {
+            (Tab::Acts, k - areas)
+        }
+    }
+
+    /// Shows the list on a tab, with a chip and a narrowing.
+    fn list(&mut self, tab: Tab, filter: Option<u8>, narrow: Option<Narrow>) {
+        let Some(c) = self
+            .director
+            .focused()
+            .and_then(|i| self.world.cards.get(i))
+        else {
+            return;
+        };
+        let has = match tab {
+            Tab::Changes => c.commits > 0,
+            Tab::Acts => c.reviews + c.issues + c.discussions > 0,
+        };
+        if !has {
+            return;
+        }
+        self.tab = tab;
+        self.filter = filter;
+        self.narrow = narrow;
+        self.shown = 60;
+        self.render_panel();
+        self.scroll_to_list();
+    }
+
+    /// Narrows the list, or widens it again when it already was.
+    fn narrow_to(&mut self, narrow: Narrow) {
+        if self.narrow.as_ref() == Some(&narrow) {
+            self.list(self.tab, self.filter, None);
+            return;
+        }
+        let tab = match narrow {
+            Narrow::Place(_) => Tab::Changes,
+            Narrow::Month(_) | Narrow::Release(_) => self.tab,
+        };
+        self.list(tab, None, Some(narrow));
+    }
+
+    /// A summit was pressed: the changes made where it stands, whether it
+    /// is named after a place in the code or (for someone with no places)
+    /// after an area of work.
+    fn summit(&mut self, name: &str) {
+        let w = Rc::clone(&self.world);
+        let Some(c) = self.director.focused().and_then(|i| w.cards.get(i)) else {
+            return;
+        };
+        if c.places.iter().any(|(p, _)| p == name) {
+            self.narrow_to(Narrow::Place(name.to_owned()));
+        } else if let Some(a) = w.site.areas.iter().position(|f| f.key == name) {
+            self.list(Tab::Changes, u8::try_from(a).ok(), None);
+        }
+    }
+
+    fn scroll_to_list(&self) {
+        if let Some(tabs) = self.panel.query_selector(".tabs").ok().flatten() {
+            let top = tabs
+                .dyn_ref::<HtmlElement>()
+                .map_or(0, HtmlElement::offset_top);
+            self.panel.set_scroll_top(top - 16);
+        }
+    }
+
+    /// Lights up who `key` names (the rest dim), or puts the light out when
+    /// it is already on.
+    fn light(&mut self, key: &str) {
+        if self.lit.as_ref().is_some_and(|l| l.0 == key) {
+            self.clear_lit();
+            return;
+        }
+        let w = Rc::clone(&self.world);
+        let focused = self.director.focused().and_then(|i| w.cards.get(i));
+        let by =
+            |f: &dyn Fn(&cards_model::Card) -> bool| w.cards.iter().map(f).collect::<Vec<bool>>();
+        let (words, keep) = match key {
+            "lit-commits" => ("Landed a change".to_owned(), by(&|c| c.commits > 0)),
+            "lit-reviews" => ("Reviewed a pull request".to_owned(), by(&|c| c.reviews > 0)),
+            "lit-issues" => ("Filed an issue".to_owned(), by(&|c| c.issues > 0)),
+            "lit-discussions" => (
+                "Answered or asked in a discussion".to_owned(),
+                by(&|c| c.discussions > 0),
+            ),
+            "lit-role" => {
+                let Some(c) = focused else { return };
+                let g = group_of(&w, c.role);
+                (
+                    ui::role_of(&w, c).to_owned(),
+                    by(&|x| group_of(&w, x.role) == g),
+                )
+            }
+            "lit-year" => {
+                let Some(c) = focused else { return };
+                let y = ui::year(c.since);
+                (format!("Arrived in {y}"), by(&|x| ui::year(x.since) == y))
+            }
+            k if k.starts_with("lit-year-") => {
+                let Some(y) = k
+                    .strip_prefix("lit-year-")
+                    .and_then(|y| y.parse::<i64>().ok())
+                else {
+                    return;
+                };
+                (format!("Arrived in {y}"), by(&|x| ui::year(x.since) == y))
+            }
+            k if k.starts_with("lit-group-") => {
+                let Some(g) = k
+                    .strip_prefix("lit-group-")
+                    .and_then(|g| g.parse::<u8>().ok())
+                else {
+                    return;
+                };
+                let name = w
+                    .cards
+                    .iter()
+                    .find(|c| group_of(&w, c.role) == g)
+                    .map(|c| ui::role_of(&w, c).to_owned())
+                    .unwrap_or_default();
+                (name, by(&|x| group_of(&w, x.role) == g))
+            }
+            _ => return,
+        };
+        if self.director.focused().is_some() {
+            self.director.unfocus();
+        }
+        self.search.set_value("");
+        self.hits.clear();
+        self.close_results();
+        self.director.set_matches(Some(keep.clone()));
+        self.filter_roster(Some(&keep));
+        self.lit = Some((key.to_owned(), words, keep));
+        self.show_lit();
+    }
+
+    fn clear_lit(&mut self) {
+        if self.lit.take().is_none() {
+            return;
+        }
+        self.director.set_matches(None);
+        self.filter_roster(None);
+        self.show_lit();
+    }
+
+    /// The pill that says who is lit, and the pressed state of whatever lit them.
+    fn show_lit(&self) {
+        let key = self.lit.as_ref().map(|l| l.0.as_str());
+        for b in dom::query_all("[data-act^=lit-]") {
+            let on = b.get_attribute("data-act").as_deref() == key && key.is_some();
+            if b.get_attribute("data-act").as_deref() != Some("lit-clear") {
+                dom::attr(&b, "aria-pressed", if on { "true" } else { "false" });
+            }
+        }
+        match &self.lit {
+            Some((_, words, keep)) => {
+                let n = keep.iter().filter(|k| **k).count();
+                dom::html(
+                    &self.lit_el,
+                    &format!(
+                        r#"<span class="dot" aria-hidden="true"></span><span class="w">{}</span><b>{}</b><button type="button" data-act="lit-clear" aria-label="Show everyone">Show everyone</button>"#,
+                        esc(words),
+                        ui::plural(u32::try_from(n).unwrap_or(u32::MAX), "person")
+                    ),
+                );
+                dom::show(&self.lit_el, true);
+            }
+            None => dom::show(&self.lit_el, false),
+        }
+    }
+
+    /// A word in the world was pressed: a year, a title, a summit, a release.
+    fn label(&mut self, label: &str) {
+        let mut parts = label.splitn(3, '|');
+        let (_, kind, text) = (parts.next(), parts.next(), parts.next().unwrap_or(""));
+        match kind {
+            Some("year") => self.light(&format!("lit-year-{text}")),
+            Some("group") => {
+                let g = self
+                    .world
+                    .cards
+                    .iter()
+                    .find(|c| ui::role_of(&self.world, c) == text)
+                    .map(|c| group_of(&self.world, c.role));
+                if let Some(g) = g {
+                    self.light(&format!("lit-group-{g}"));
+                }
+            }
+            Some("summit") => self.summit(text),
+            Some("release") => {
+                let tag = text.split(" → ").next().unwrap_or(text);
+                if let Some(r) = self.world.releases.iter().position(|r| r.tag == tag) {
+                    self.narrow_to(Narrow::Release(u16::try_from(r).unwrap_or(u16::MAX)));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Opens a card worth seeing: one with a full land, unfolded, or one in
+    /// many releases, turned over.
+    fn tour(&mut self, land: bool) {
+        let mut pick: Vec<(u32, usize)> = self
+            .world
+            .cards
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| {
+                if land {
+                    c.places.len() >= 4
+                } else {
+                    c.releases.len() >= 20
+                }
+            })
+            .map(|(i, c)| {
+                (
+                    if land {
+                        c.commits
+                    } else {
+                        c.releases.len() as u32
+                    },
+                    i,
+                )
+            })
+            .collect();
+        pick.sort_by_key(|p| std::cmp::Reverse(p.0));
+        pick.truncate(24);
+        if pick.is_empty() {
+            return;
+        }
+        let k = (js_sys::Math::random() * pick.len() as f64) as usize % pick.len();
+        let i = pick[k].1;
+        self.clear_lit();
+        self.director.focus(i);
+        if land {
+            self.director.set_unfold(true);
+        } else {
+            self.director.flip();
+        }
+    }
+
+    /// The cursor over the world says what a press would do.
+    fn cursor_at(&self, at: Vec2) {
+        let c = match self.director.mode() {
+            Mode::Galaxy => {
+                if self.director.hovered().is_some() {
+                    "pointer"
+                } else {
+                    "crosshair"
+                }
+            }
+            Mode::Focus => {
+                if self.director.hovered_spot().is_some() {
+                    "pointer"
+                } else if self.director.on_hero(at) {
+                    "grab"
+                } else {
+                    "zoom-out"
+                }
+            }
+            Mode::Unfold => "grab",
+        };
+        dom::style(&self.canvas, "cursor", c);
+    }
+
+    /// A part of the card in focus was pressed.
+    fn on_spot(&mut self, k: usize) -> Result<(), WebError> {
+        let Some(i) = self.director.focused() else {
+            return Ok(());
+        };
+        let Some(part) = self
+            .hero
+            .as_ref()
+            .filter(|t| t.card == i)
+            .and_then(|t| t.spots.get(k))
+            .map(|s| s.1.what.clone())
+        else {
+            return Ok(());
+        };
+        let w = Rc::clone(&self.world);
+        let Some(c) = w.cards.get(i) else {
+            return Ok(());
+        };
+        let gh = &w.site.github;
+        let profile = format!("https://github.com/{}", dom::enc(&c.login));
+        match part {
+            Part::Project | Part::Home => open(gh),
+            Part::Eyebrow => self.act("list")?,
+            Part::Picture | Part::Name | Part::Handle => {
+                if c.github {
+                    open(&profile);
+                } else {
+                    crate::share::say(&self.toast, "No GitHub account to open");
+                }
+            }
+            Part::Number | Part::Hallmark => {
+                crate::share::copy_link(&self.toast, "Link to this card copied");
+            }
+            Part::Title => self.light("lit-role"),
+            Part::Figure("Since") => self.light("lit-year"),
+            Part::Figure("Releases") => self.director.flip(),
+            Part::Figure("Commits") => self.list(Tab::Changes, None, None),
+            Part::Figure("Reviews") => self.list(Tab::Acts, Some(0), None),
+            Part::Figure("Issues") => self.list(Tab::Acts, Some(1), None),
+            Part::Figure(_) => self.list(Tab::Acts, Some(2), None),
+            Part::Summit(p, _) | Part::Place(p) => {
+                self.narrow = None;
+                self.summit(&p);
+                self.director.set_unfold(true);
+            }
+            Part::Shaped | Part::Releases => self.director.set_unfold(true),
+            Part::Release(r) => {
+                if c.releases.contains(&r) {
+                    self.narrow = None;
+                    self.narrow_to(Narrow::Release(r));
+                } else if let Some(rel) = w.releases.get(usize::from(r)) {
+                    open(&format!("{gh}/releases/tag/{}", dom::enc(&rel.tag)));
+                }
+            }
+            Part::LatestHead => {
+                let tab = if c.latest.is_empty() {
+                    Tab::Acts
+                } else {
+                    Tab::Changes
+                };
+                self.list(tab, None, None);
+            }
+            Part::Latest(k) => match (c.latest.get(k), c.latest_acts.get(k)) {
+                (Some(l), _) => match l.pr {
+                    Some(pr) => open(&format!("{gh}/pull/{pr}")),
+                    None => open(&format!("{gh}/commit/{}", l.hash)),
+                },
+                (None, Some(a)) => {
+                    let path = match a.kind {
+                        cards_model::ActKind::Review => "pull",
+                        cards_model::ActKind::Issue => "issues",
+                        cards_model::ActKind::Discussion | cards_model::ActKind::Answer => {
+                            "discussions"
+                        }
+                    };
+                    open(&format!("{gh}/{path}/{}", a.number));
+                }
+                _ => {}
+            },
+        }
+        Ok(())
+    }
+
+    /// The share sheet: the card in focus held up to the light, the link,
+    /// the ways to pass it on.
+    fn open_sheet(&mut self) -> Result<(), WebError> {
+        let Some(i) = self.director.focused() else {
+            return Ok(());
+        };
+        let w = Rc::clone(&self.world);
+        let Some(c) = w.cards.get(i) else {
+            return Ok(());
+        };
+        let faces = crate::share::faces(&w, c, &self.atlas_img, self.faces.get(&i), 1400)?;
+        for (sel, canvas) in [".face.front", ".face.back"].into_iter().zip(faces) {
+            if let Some(host) = self.sheet.query_selector(sel).ok().flatten() {
+                if let Some(old) = host.query_selector("canvas").ok().flatten() {
+                    old.remove();
+                }
+                let _ = host.prepend_with_node_1(&canvas);
+            }
+        }
+        let url = format!("{}c/{}/", self.root, dom::enc(c.id.as_str()));
+        if let Ok(x) = dom::by_id::<Element>("sheet-x") {
+            dom::attr(&x, "href", &ui::post_link(&w, c, &url));
+        }
+        if let Ok(u) = dom::by_id::<Element>("sheet-url") {
+            dom::text(&u, &url);
+        }
+        if let Ok(t) = dom::by_id::<Element>("sheet-title") {
+            dom::text(&t, &format!("Share No. {:04} · {}", c.no, c.name));
+        }
+        dom::style(&self.sheet, "--role", &ui::color_of(&w, c.role));
+        dom::class(&self.holo, "flipped", self.director.showing_back());
+        dom::show(&self.sheet, true);
+        dom::show(&self.tip, false);
+        if let Some(h) = self.holo.dyn_ref::<HtmlElement>() {
+            let _ = h.focus();
+        }
+        Ok(())
+    }
+
+    fn close_sheet(&mut self) {
+        dom::show(&self.sheet, false);
+    }
+
+    /// Counts the front page's figures up from nothing as the world opens.
+    fn count_up(&mut self, dt: f32) {
+        if self.alive > 3.0 {
+            return;
+        }
+        self.alive += dt;
+        let t = ((self.alive - 0.5) / 1.8).clamp(0.0, 1.0);
+        let k = 1.0 - (1.0 - t).powi(3);
+        for (el, n) in &self.counts {
+            let v = (*n as f32 * k).round() as u32;
+            dom::text(el, &ui::thousands(v));
+        }
     }
 
     fn on_action(&mut self, a: Action) -> Result<(), WebError> {
@@ -755,6 +1315,7 @@ impl App {
                 };
                 self.shown = 60;
                 self.filter = None;
+                self.narrow = None;
                 self.paint_hero(i)?;
                 self.strata_for(i);
                 self.ring_for(i);
@@ -776,6 +1337,7 @@ impl App {
             }
             Action::Unfocused => {
                 dom::show(&self.panel, false);
+                self.close_sheet();
                 dom::class(
                     &dom::document()?
                         .document_element()
@@ -818,26 +1380,56 @@ impl App {
                     dom::style(&self.canvas, "cursor", "");
                 }
             },
+            Action::SpotHovered(s) => {
+                let tip = s.and_then(|k| {
+                    let i = self.director.focused()?;
+                    let part = &self
+                        .hero
+                        .as_ref()
+                        .filter(|t| t.card == i)?
+                        .spots
+                        .get(k)?
+                        .1
+                        .what;
+                    let c = self.world.cards.get(i)?;
+                    let d = self.details.get(&i).map(|d| d.as_ref());
+                    Some((ui::spot_tip(&self.world, c, d, part), c.role))
+                });
+                match tip {
+                    Some(((title, what), role)) => {
+                        dom::html(
+                            &self.tip,
+                            &format!("<b>{}</b><span>{}</span>", esc(&title), esc(&what)),
+                        );
+                        dom::style(&self.tip, "--role", &ui::color_of(&self.world, role));
+                        dom::style(
+                            &self.tip,
+                            "transform",
+                            &format!(
+                                "translate3d({}px,{}px,0)",
+                                self.pointer.x + 16.0,
+                                self.pointer.y + 18.0
+                            ),
+                        );
+                        dom::show(&self.tip, true);
+                        dom::style(&self.canvas, "cursor", "pointer");
+                    }
+                    None => {
+                        dom::show(&self.tip, false);
+                        dom::style(&self.canvas, "cursor", "grab");
+                    }
+                }
+            }
+            Action::Spot(k) => {
+                dom::show(&self.tip, false);
+                self.on_spot(k)?;
+            }
         }
         Ok(())
     }
 
     fn hint_for(&self, mode: Mode) {
-        let s = match (mode, self.touch) {
-            (Mode::Galaxy, false) => "Drag to orbit · Scroll to zoom · Click a card · / to search",
-            (Mode::Galaxy, true) => "Drag to orbit · Pinch to zoom · Tap a card",
-            (Mode::Focus, false) => {
-                "Click or drag to turn it · Scroll in to unfold its land · Esc to go back"
-            }
-            (Mode::Focus, true) => {
-                "Tap or swipe to turn it · Spread two fingers to unfold its land"
-            }
-            (Mode::Unfold, false) => {
-                "Drag to walk around · Scroll to come closer · Esc to fold it up"
-            }
-            (Mode::Unfold, true) => "Drag to walk around · Pinch to come closer",
-        };
-        dom::text(&self.hint, s);
+        dom::html(&self.hint, &ui::hint(mode, self.touch));
     }
 
     fn hero_width(&self) -> u32 {
@@ -857,6 +1449,9 @@ impl App {
             &self.atlas_img,
             big,
         )?;
+        // every part of it answers to the pointer
+        self.director
+            .set_hero_spots(tex.spots.iter().map(|(back, s)| (*back, s.rect)).collect());
         if let Some(old) = self.hero.replace(tex) {
             old.delete(&self.renderer.gl.gl);
         }
@@ -1048,9 +1643,12 @@ impl App {
             shown: self.shown,
             tab: self.tab,
             filter: self.filter,
+            narrow: self.narrow.as_ref(),
         };
+        let scroll = self.panel.scroll_top();
         let html = ui::panel(&self.world, &self.root, i, &view);
         dom::html(&self.panel, &html);
+        self.panel.set_scroll_top(scroll);
         if let Some(c) = self.world.cards.get(i) {
             dom::style(&self.panel, "--role", &ui::color_of(&self.world, c.role));
         }
@@ -1108,5 +1706,12 @@ impl App {
             return Ok(());
         };
         crate::share::save_card(&self.world, c, &self.atlas_img, self.faces.get(&i))
+    }
+}
+
+/// Opens a page of somewhere else in a new tab.
+fn open(url: &str) {
+    if let Ok(w) = dom::window() {
+        let _ = w.open_with_url_and_target_and_features(url, "_blank", "noopener");
     }
 }

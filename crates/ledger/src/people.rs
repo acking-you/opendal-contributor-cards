@@ -439,6 +439,7 @@ fn card(project: &Project, mut p: Person, no: u32) -> (Card, Detail, Option<Stri
         .map(|c| Line {
             shipped: c.shipped.map_or(Shipped::Next, Shipped::In),
             scope: c.head.scope.clone().unwrap_or_default(),
+            place: project.place(c.head.scope.as_deref()).unwrap_or_default(),
             kind: c.head.kind.clone().unwrap_or_default(),
             subject: c.head.subject.clone(),
             pr: c.head.pr,

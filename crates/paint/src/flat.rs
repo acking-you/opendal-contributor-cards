@@ -163,8 +163,8 @@ pub fn face<S: Surface>(s: &mut S, c: &Card, env: &Env<'_, S::Image>, land: &Lan
 
     // the ink, then a fine bevel at the edge
     match side {
-        Side::Front => front_over(s, None, c, env, false),
-        Side::Back => back_over(s, None, c, env, false),
+        Side::Front => front_over(s, None, None, c, env, false),
+        Side::Back => back_over(s, None, None, c, env, false),
     }
     s.stroke_rrect(
         1.0,
